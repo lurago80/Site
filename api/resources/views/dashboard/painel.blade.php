@@ -926,9 +926,17 @@
                         Itens sem produto localizado por código de barras precisam ser vinculados a um produto
                         existente ou cadastrados como novo produto antes de confirmar a entrada.
                     </p>
+                    <div class="linha-form" id="compra-conf-campos-pendente">
+                        <div><label>Nº nota</label><input type="text" id="compra-conf-numero" style="width:100px"></div>
+                        <div><label>Série</label><input type="text" id="compra-conf-serie" style="width:70px"></div>
+                        <div><label>Data emissão</label><input type="date" id="compra-conf-data-emissao"></div>
+                        <div><label>Data entrada</label><input type="date" id="compra-conf-data-entrada"></div>
+                        <div><label>Frete</label><input type="number" step="0.01" min="0" id="compra-conf-frete" style="width:90px"></div>
+                        <div><label>Desconto</label><input type="number" step="0.01" min="0" id="compra-conf-desconto" style="width:90px"></div>
+                    </div>
                     <div class="linha-form">
                         <div><label>Vencimento (contas a pagar)</label><input type="date" id="compra-conf-vencimento"></div>
-                        <div><label>&nbsp;</label><button type="button" class="secundario" onclick="salvarVencimentoCompra()">Salvar vencimento</button></div>
+                        <div><label>&nbsp;</label><button type="button" class="secundario" onclick="salvarDadosCompra()">Salvar alterações</button></div>
                     </div>
                     <table id="compra-conf-tabela-itens">
                         <thead><tr><th>Descrição (XML)</th><th>Qtd.</th><th>Valor unit.</th><th>Produto</th><th></th></tr></thead>
@@ -3811,12 +3819,28 @@
             document.getElementById('compra-conf-tabela-itens').style.display = pendente ? '' : 'none';
             document.getElementById('compra-conf-btn-confirmar').style.display = pendente ? '' : 'none';
             document.getElementById('compra-conf-aviso-itens').style.display = pendente ? '' : 'none';
+            document.getElementById('compra-conf-campos-pendente').style.display = pendente ? '' : 'none';
+
+            if (pendente) {
+                document.getElementById('compra-conf-numero').value = compraConferenciaAtual.numero_nota ?? '';
+                document.getElementById('compra-conf-serie').value = compraConferenciaAtual.serie_nota ?? '';
+                document.getElementById('compra-conf-data-emissao').value = compraConferenciaAtual.data_emissao
+                    ? String(compraConferenciaAtual.data_emissao).slice(0, 10) : '';
+                document.getElementById('compra-conf-data-entrada').value = compraConferenciaAtual.data_entrada
+                    ? String(compraConferenciaAtual.data_entrada).slice(0, 10) : '';
+                document.getElementById('compra-conf-frete').value = compraConferenciaAtual.valor_frete ?? 0;
+                document.getElementById('compra-conf-desconto').value = compraConferenciaAtual.valor_desconto ?? 0;
+            }
 
             document.getElementById('tbody-compra-conferencia').innerHTML = compraConferenciaAtual.itens.map(item => `
                 <tr>
                     <td>${item.descricao_xml ?? (item.produto ? item.produto.nome : '-')}</td>
-                    <td>${item.quantidade}</td>
-                    <td>R$ ${Number(item.valor_unitario).toFixed(4)}</td>
+                    <td>${pendente
+                        ? `<input type="number" step="0.001" min="0.001" value="${item.quantidade}" style="width:80px" id="conf-qtd-${item.id}">`
+                        : item.quantidade}</td>
+                    <td>${pendente
+                        ? `<input type="number" step="0.0001" min="0" value="${item.valor_unitario}" style="width:100px" id="conf-valor-${item.id}">`
+                        : `R$ ${Number(item.valor_unitario).toFixed(4)}`}</td>
                     <td>
                         ${item.produto
                             ? item.produto.nome
@@ -3828,6 +3852,7 @@
                         }
                     </td>
                     <td>
+                        ${pendente ? `<button class="secundario" onclick="salvarItemCompra(${item.id})">Salvar</button>` : ''}
                         ${item.produto ? '' : `<button class="secundario" onclick="vincularItemCompra(${item.id})">Vincular</button>`}
                     </td>
                 </tr>
@@ -3835,6 +3860,33 @@
 
             document.getElementById('compra-conferencia-card').style.display = 'block';
             document.getElementById('compra-conferencia-card').scrollIntoView({ behavior: 'smooth' });
+        }
+
+        async function salvarItemCompra(itemId) {
+            const msg = document.getElementById('msg-compra-conferencia');
+            const quantidade = Number(document.getElementById(`conf-qtd-${itemId}`).value);
+            const valorUnitario = Number(document.getElementById(`conf-valor-${itemId}`).value);
+
+            if (!quantidade || quantidade <= 0) {
+                msg.className = 'msg erro';
+                msg.textContent = 'Informe uma quantidade válida.';
+                return;
+            }
+
+            const resp = await fetch(`${base}/compras/${compraConferenciaAtual.id}/itens/${itemId}`, {
+                method: 'PUT', headers: headersJson, body: JSON.stringify({ quantidade, valor_unitario: valorUnitario }),
+            });
+
+            if (resp.ok) {
+                msg.className = 'msg sucesso';
+                msg.textContent = 'Item atualizado.';
+                await abrirConferenciaCompra(compraConferenciaAtual.id);
+                carregarCompras();
+            } else {
+                const erro = await resp.json();
+                msg.className = 'msg erro';
+                msg.textContent = erro.message ?? 'Erro ao salvar o item.';
+            }
         }
 
         async function vincularItemCompra(itemId) {
@@ -3867,22 +3919,35 @@
             }
         }
 
-        async function salvarVencimentoCompra() {
+        async function salvarDadosCompra() {
             const msg = document.getElementById('msg-compra-conferencia');
+            const pendente = compraConferenciaAtual.status === 'pendente';
+
+            const dados = pendente ? {
+                numero_nota: document.getElementById('compra-conf-numero').value || null,
+                serie_nota: document.getElementById('compra-conf-serie').value || null,
+                data_emissao: document.getElementById('compra-conf-data-emissao').value || null,
+                data_entrada: document.getElementById('compra-conf-data-entrada').value || null,
+                valor_frete: Number(document.getElementById('compra-conf-frete').value) || 0,
+                valor_desconto: Number(document.getElementById('compra-conf-desconto').value) || 0,
+                vencimento_conta_pagar: document.getElementById('compra-conf-vencimento').value || null,
+            } : {
+                vencimento_conta_pagar: document.getElementById('compra-conf-vencimento').value || null,
+            };
+
             const resp = await fetch(`${base}/compras/${compraConferenciaAtual.id}`, {
-                method: 'PUT', headers: headersJson,
-                body: JSON.stringify({ vencimento_conta_pagar: document.getElementById('compra-conf-vencimento').value || null }),
+                method: 'PUT', headers: headersJson, body: JSON.stringify(dados),
             });
 
             if (resp.ok) {
                 compraConferenciaAtual = await resp.json();
                 msg.className = 'msg sucesso';
-                msg.textContent = 'Vencimento salvo.';
+                msg.textContent = 'Dados da nota salvos.';
                 carregarCompras();
             } else {
                 const erro = await resp.json();
                 msg.className = 'msg erro';
-                msg.textContent = erro.message ?? 'Erro ao salvar o vencimento.';
+                msg.textContent = erro.message ?? 'Erro ao salvar os dados da nota.';
             }
         }
 

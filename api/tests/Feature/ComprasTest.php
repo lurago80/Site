@@ -100,6 +100,33 @@ class ComprasTest extends TestCase
         ]);
     }
 
+    public function test_edita_quantidade_e_valor_de_item_de_compra_pendente_e_recalcula_totais(): void
+    {
+        $compra = $this->registrarCompraManual(); // 3 x 12 = 36, sem frete/desconto
+        $item = $compra->itens->first();
+
+        $edicao = $this->actingAs($this->admin)
+            ->putJson("/dashboard/{$this->empresa->slug}/compras/{$compra->id}/itens/{$item->id}", [
+                'quantidade' => 5, 'valor_unitario' => 10,
+            ]);
+        $edicao->assertOk();
+        $this->assertEquals(50.0, (float) $edicao->json('valor_total'));
+
+        $compraAtualizada = $this->actingAs($this->admin)
+            ->getJson("/dashboard/{$this->empresa->slug}/compras/{$compra->id}");
+        $compraAtualizada->assertJsonPath('valor_produtos', '50.00');
+        $compraAtualizada->assertJsonPath('valor_total', '50.00'); // 5 x 10, sem frete/desconto
+
+        $this->actingAs($this->admin)->putJson("/dashboard/{$this->empresa->slug}/compras/{$compra->id}/confirmar")
+            ->assertOk();
+        $this->assertEquals(10.0, $this->produto->fresh()->estoque_atual); // 5 + 5 (quantidade corrigida)
+
+        // Depois de confirmada, o item não pode mais ser editado.
+        $this->actingAs($this->admin)
+            ->putJson("/dashboard/{$this->empresa->slug}/compras/{$compra->id}/itens/{$item->id}", ['quantidade' => 1])
+            ->assertStatus(422);
+    }
+
     public function test_compra_confirmada_so_permite_corrigir_vencimento_e_atualiza_o_contas_a_pagar(): void
     {
         $compra = $this->registrarCompraManual();

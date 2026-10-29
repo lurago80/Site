@@ -115,6 +115,24 @@ class ComprasController extends Controller
         return response()->json($item);
     }
 
+    public function atualizarItem(Request $request, string $empresa, int $compraId, int $itemId)
+    {
+        $dados = $request->validate([
+            'quantidade' => ['sometimes', 'numeric', 'min:0.001'],
+            'valor_unitario' => ['sometimes', 'numeric', 'min:0'],
+        ]);
+
+        $empresaAtual = $request->attributes->get('empresaAtual');
+
+        $item = ItemCompra::where('empresa_id', $empresaAtual->id)
+            ->where('compra_id', $compraId)
+            ->findOrFail($itemId);
+
+        $item = $this->compraService->atualizarItem($item, $dados);
+
+        return response()->json($item);
+    }
+
     public function confirmar(Request $request, string $empresa, int $compraId)
     {
         $empresaAtual = $request->attributes->get('empresaAtual');
