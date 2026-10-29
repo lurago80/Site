@@ -392,9 +392,9 @@
                     <select id="desconto-pdv" onchange="renderizarCarrinho()"><option value="">Sem desconto</option></select>
                 </div>
             </div>
-            <div class="linha" id="linha-motivo-desconto" style="display:none;">
+            <div class="linha" id="linha-motivo-desconto" style="display:none; padding:8px; border:1px solid #c62828; border-radius:6px; background:rgba(198,40,40,0.08);">
                 <div class="campo">
-                    <label for="motivo-desconto" id="label-motivo-desconto">Motivo do desconto *</label>
+                    <label for="motivo-desconto" id="label-motivo-desconto" style="color:#ff6b6b; font-weight:700;">Motivo do desconto *</label>
                     <input type="text" id="motivo-desconto" maxlength="255" placeholder="Ex.: cliente antigo, parceria, aniversário...">
                 </div>
             </div>
@@ -877,6 +877,17 @@
 
         // Forma de pagamento "CONSUMO INTERNO": a empresa usou o produto, não vendeu -
         // mesma regra do servidor (Venda::ehConsumoInterno).
+        // Garante que o campo de motivo fique visível (mesmo que algo tenha deixado
+        // o display desatualizado) e leva o operador até ele - some muito fácil no
+        // tema escuro do PDV se só confiarmos no scroll padrão do navegador.
+        function focarCampoMotivo() {
+            const linha = document.getElementById('linha-motivo-desconto');
+            linha.style.display = '';
+            const campo = document.getElementById('motivo-desconto');
+            campo.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            campo.focus();
+        }
+
         function usaConsumoInterno() {
             return linhasPagamento.some(l => {
                 const forma = formasPagamentoCache.find(f => f.id === Number(l.formaId));
@@ -1021,13 +1032,13 @@
             if (descontoPdv && !motivoDesconto) {
                 msg.className = 'msg erro';
                 msg.textContent = 'Informe o motivo do desconto.';
-                document.getElementById('motivo-desconto').focus();
+                focarCampoMotivo();
                 return;
             }
             if (!descontoPdv && usaConsumoInterno() && !motivoDesconto) {
                 msg.className = 'msg erro';
                 msg.textContent = 'Informe o motivo do consumo interno.';
-                document.getElementById('motivo-desconto').focus();
+                focarCampoMotivo();
                 return;
             }
             if (descontoPdv && descontoPdv.cortesia && document.getElementById('cupom-visita').value) {
