@@ -394,7 +394,7 @@
             </div>
             <div class="linha" id="linha-motivo-desconto" style="display:none;">
                 <div class="campo">
-                    <label for="motivo-desconto">Motivo do desconto <span style="color:#c62828;">*</span></label>
+                    <label for="motivo-desconto" id="label-motivo-desconto">Motivo do desconto *</label>
                     <input type="text" id="motivo-desconto" maxlength="255" placeholder="Ex.: cliente antigo, parceria, aniversário...">
                 </div>
             </div>
@@ -742,6 +742,14 @@
         function renderizarLinhasPagamento() {
             const ehCortesia = !!descontoSelecionado()?.cortesia;
             document.getElementById('pagamentos-wrap').style.display = ehCortesia ? 'none' : '';
+
+            const desconto = descontoSelecionado();
+            const precisaMotivo = ehCortesia || !!desconto || usaConsumoInterno();
+            document.getElementById('linha-motivo-desconto').style.display = precisaMotivo ? '' : 'none';
+            document.getElementById('label-motivo-desconto').textContent = (usaConsumoInterno() && !desconto)
+                ? 'Motivo do consumo interno *'
+                : 'Motivo do desconto *';
+
             if (ehCortesia) return;
 
             const totalAPagar = totalAPagarAtual();
@@ -847,7 +855,6 @@
             const valorDesconto = desconto ? calcularDescontoPdv(desconto) : 0;
             document.getElementById('linha-desconto').style.display = valorDesconto > 0 ? '' : 'none';
             renderizarLinhasPagamento();
-            document.getElementById('linha-motivo-desconto').style.display = desconto ? '' : 'none';
             document.getElementById('linha-total-final').style.display = valorDesconto > 0 ? '' : 'none';
             if (valorDesconto > 0) {
                 document.getElementById('rotulo-desconto').textContent = desconto.descricao;
@@ -867,6 +874,15 @@
 
         // Cortesia = desconto de 100% sobre a venda toda (produtos e visitas).
         const CORTESIA = { id: 'cortesia', cortesia: true, descricao: 'Cortesia', percentual: 100, aplica_em: 'tudo' };
+
+        // Forma de pagamento "CONSUMO INTERNO": a empresa usou o produto, não vendeu -
+        // mesma regra do servidor (Venda::ehConsumoInterno).
+        function usaConsumoInterno() {
+            return linhasPagamento.some(l => {
+                const forma = formasPagamentoCache.find(f => f.id === Number(l.formaId));
+                return forma && forma.descricao.trim().toUpperCase() === 'CONSUMO INTERNO';
+            });
+        }
 
         function descontoSelecionado() {
             if (document.getElementById('desconto-pdv').value === 'cortesia') return CORTESIA;
@@ -1008,6 +1024,12 @@
                 document.getElementById('motivo-desconto').focus();
                 return;
             }
+            if (!descontoPdv && usaConsumoInterno() && !motivoDesconto) {
+                msg.className = 'msg erro';
+                msg.textContent = 'Informe o motivo do consumo interno.';
+                document.getElementById('motivo-desconto').focus();
+                return;
+            }
             if (descontoPdv && descontoPdv.cortesia && document.getElementById('cupom-visita').value) {
                 msg.className = 'msg erro';
                 msg.textContent = 'Cortesia não combina com cupom. Escolha um dos dois.';
@@ -1061,7 +1083,7 @@
                 cupom_codigo: agendaItem ? (document.getElementById('cupom-visita').value || null) : null,
                 desconto_pdv_id: descontoPdv && !descontoPdv.cortesia ? descontoPdv.id : null,
                 cortesia: !!(descontoPdv && descontoPdv.cortesia),
-                motivo_desconto: descontoPdv ? motivoDesconto : null,
+                motivo_desconto: (descontoPdv || usaConsumoInterno()) ? motivoDesconto : null,
                 indicacao: agendaItem ? (document.getElementById('venda-indicacao').value || null) : null,
             };
 

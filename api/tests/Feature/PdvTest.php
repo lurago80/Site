@@ -1252,7 +1252,7 @@ class PdvTest extends TestCase
         ], $extra))->assertCreated()->json('id');
 
         $normal = $venda();                                                            // 2 x 18 = 36
-        $interno = $venda(['pagamentos' => [['forma_pagamento_id' => $consumo->id]]]);   // consumo interno
+        $interno = $venda(['pagamentos' => [['forma_pagamento_id' => $consumo->id]], 'motivo_desconto' => 'Uso interno']);   // consumo interno
         $cortesia = $venda(['cortesia' => true, 'motivo_desconto' => 'Parceria']);      // cortesia
 
         $lancado = fn (int $vendaId, string $codigo) => (float) \App\Models\LancamentoPlanoConta::query()
@@ -1260,8 +1260,11 @@ class PdvTest extends TestCase
             ->where('venda_id', $vendaId)->sum('valor');
 
         $this->assertSame(22.0, $lancado($normal, '002.001'));
+        // Consumo interno e cortesia caem cada um na sua própria conta de despesa
+        // (001.016 e 001.017, respectivamente - ver LancamentoVendaService).
+        $this->assertSame(14.0, $lancado($interno, '001.016'));
+        $this->assertSame(14.0, $lancado($cortesia, '001.017'));
         foreach ([$interno, $cortesia] as $id) {
-            $this->assertSame(14.0, $lancado($id, '001.016'));  // custo 2 x 7
             $this->assertSame(0.0, $lancado($id, '002.001'));   // nenhuma receita
             $this->assertSame(0.0, $lancado($id, '001.015'));   // nem desconto concedido
         }
@@ -1283,6 +1286,14 @@ class PdvTest extends TestCase
         $this->assertSame('Consumo interno', $tipos[$interno]);
         $this->assertSame('Cortesia', $tipos[$cortesia]);
         $this->assertNull($tipos[$normal]);
+        $this->assertSame('Uso interno', \App\Models\Venda::find($interno)->motivo_desconto);
+
+        // Consumo interno sem motivo é recusado - igual cortesia/desconto.
+        $this->postJson("$base/vendas", [
+            'tipo_doc' => 'nao_fiscal', 'atendente_id' => $this->atendentePadrao->id,
+            'pagamentos' => [['forma_pagamento_id' => $consumo->id]],
+            'itens' => [['produto_id' => $this->produto->id, 'quantidade' => 2]],
+        ])->assertStatus(422);
 
         // Itens vendidos e lucratividade ignoram consumo interno e cortesia.
         $this->getJson("/dashboard/{$this->empresa->slug}/itens-vendidos-relatorio")->assertOk()

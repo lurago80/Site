@@ -169,6 +169,13 @@ class VendaPdvService
             // formaPagamento, que só fica definitivo depois de processar os pagamentos.
             $this->processarPagamentos($venda, $empresa, $usuarioId, $cortesia ? [] : ($dados['pagamentos'] ?? []), $valorTotal - $valorDesconto);
 
+            // Consumo interno só é conhecido depois de processar o pagamento (precisa
+            // da forma_pagamento_id definitiva) - guarda o motivo informado, igual
+            // cortesia/desconto (o controller já validou que ele veio preenchido).
+            if (! $cortesia && ! $descontoPdvId && $venda->fresh()->ehConsumoInterno()) {
+                $venda->update(['motivo_desconto' => $dados['motivo_desconto'] ?? null]);
+            }
+
             // Plano de contas: receita de produtos/serviços e descontos concedidos.
             // (recarrega a venda por dentro, já pegando a forma de pagamento definida acima)
             $this->lancamentoVendaService->registrar($venda);

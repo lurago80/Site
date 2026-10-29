@@ -369,6 +369,19 @@ class PdvController extends Controller
             'Informe o motivo do desconto.'
         );
 
+        // Consumo interno (forma de pagamento "CONSUMO INTERNO") também exige o
+        // motivo, igual cortesia/desconto - a empresa usou o produto, não vendeu.
+        $usaConsumoInterno = ! $cortesia && ! empty($dados['pagamentos']) && count($dados['pagamentos']) === 1
+            && FormaPagamento::whereKey($dados['pagamentos'][0]['forma_pagamento_id'] ?? null)
+                ->whereRaw('UPPER(TRIM(descricao)) = ?', ['CONSUMO INTERNO'])
+                ->exists();
+
+        abort_if(
+            $usaConsumoInterno && $dados['motivo_desconto'] === '',
+            422,
+            'Informe o motivo do consumo interno.'
+        );
+
         abort_if(
             empty($dados['itens']) && empty($dados['agenda_visitacao_id']),
             422,
