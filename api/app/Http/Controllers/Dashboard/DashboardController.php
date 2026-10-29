@@ -2316,12 +2316,16 @@ class DashboardController extends Controller
             // O brinde de visita (ex.: caneca, 1 por visitante - ver BrindeVisitaService) é um
             // ItemVenda à parte com a mesma quantidade da visita - somado junto, dobraria a
             // contagem (visita + brinde). Por isso vem separado em "brindes", informativo.
+            // O mesmo produto configurado como brinde pode também ser vendido avulso, pago -
+            // só conta como brinde quando o valor unitário é zero (o jeito que
+            // BrindeVisitaService::baixar sempre lança o item automático).
             ->withSum(['itens as itens_sum_quantidade' => fn ($q) => $q
                 ->when($produtoBrindeId, fn ($q2) => $q2->where(fn ($q3) => $q3
                     ->whereNull('produto_id')
-                    ->orWhere('produto_id', '!=', $produtoBrindeId)))], 'quantidade')
+                    ->orWhere('produto_id', '!=', $produtoBrindeId)
+                    ->orWhere('valor_unitario', '>', 0)))], 'quantidade')
             ->withSum(['itens as brindes_sum_quantidade' => fn ($q) => $q
-                ->when($produtoBrindeId, fn ($q2) => $q2->where('produto_id', $produtoBrindeId), fn ($q2) => $q2->whereRaw('1 = 0'))], 'quantidade')
+                ->when($produtoBrindeId, fn ($q2) => $q2->where('produto_id', $produtoBrindeId)->where('valor_unitario', 0), fn ($q2) => $q2->whereRaw('1 = 0'))], 'quantidade')
             ->orderBy('data_venda')
             ->orderBy('id')
             ->get();

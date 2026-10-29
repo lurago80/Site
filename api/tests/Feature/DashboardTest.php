@@ -1209,6 +1209,36 @@ class DashboardTest extends TestCase
     }
 
     /**
+     * O produto configurado como brinde da visita também pode ser vendido
+     * avulso, pago (ex.: cliente compra uma caneca de chopp sem ter visita
+     * na venda) - esse caso NÃO pode aparecer como brinde no relatório, só
+     * o item automático de valor zero gerado pelo BrindeVisitaService.
+     */
+    public function test_relatorio_de_vendas_nao_confunde_produto_brinde_vendido_avulso_com_brinde_de_visita(): void
+    {
+        $brinde = Produto::create([
+            'empresa_id' => $this->empresa->id, 'nome' => 'Caneca de chopp',
+            'tipo' => 'fisico', 'preco_venda' => 24.90, 'preco_custo' => 5, 'estoque_atual' => 100,
+        ]);
+        $this->empresa->update(['produto_brinde_visita_id' => $brinde->id]);
+
+        $venda = Venda::create([
+            'empresa_id' => $this->empresa->id, 'canal' => 'pdv', 'tipo_doc' => 'nao_fiscal',
+            'status_pagamento' => 'pago', 'valor_total' => 24.90, 'data_venda' => now(),
+        ]);
+        ItemVenda::create([
+            'empresa_id' => $this->empresa->id, 'venda_id' => $venda->id, 'produto_id' => $brinde->id,
+            'quantidade' => 1, 'valor_unitario' => 24.90, 'valor_total' => 24.90,
+        ]);
+
+        $resp = $this->actingAs($this->admin)->getJson("/dashboard/{$this->empresa->slug}/vendas-relatorio")->assertOk();
+        $linha = collect($resp->json('linhas'))->firstWhere('id', $venda->id);
+
+        $this->assertSame(1, $linha['itens']);
+        $this->assertSame(0, $linha['brindes']);
+    }
+
+    /**
      * Relatório que "abre" os kits nos componentes reais: uma cerveja vendida
      * avulsa e também dentro de um kit precisa somar no mesmo produto, com o
      * valor do kit rateado proporcionalmente ao preço de tabela de cada
