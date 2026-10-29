@@ -228,6 +228,47 @@ class ComprasTest extends TestCase
         $this->assertEquals(5.0, $this->produto->fresh()->estoque_atual); // volta ao valor original
     }
 
+    /**
+     * Cenário do bug de divergência de caixa/estoque: produto vendido por
+     * variação (ex.: cerveja por sabor/tamanho) - a entrada tem que somar
+     * estoque na variação E no produto pai, igual a venda baixa dos dois
+     * lados, senão a variação (o que é contado fisicamente) nunca recebe
+     * a entrada e fica cada vez mais divergente da contagem real.
+     */
+    public function test_confirmar_compra_de_variacao_soma_estoque_na_variacao_e_no_pai(): void
+    {
+        $cerveja = Produto::create([
+            'empresa_id' => $this->empresa->id, 'nome' => 'Cerveja', 'tipo' => 'fisico',
+            'preco_venda' => 10, 'preco_custo' => 5, 'estoque_atual' => 20, 'ativo' => true,
+        ]);
+        $variacao = $cerveja->variacoes()->create([
+            'empresa_id' => $this->empresa->id, 'tamanho' => '600ml', 'estoque_atual' => 8, 'ativo' => true,
+        ]);
+
+        $compra = Compra::create([
+            'empresa_id' => $this->empresa->id, 'fornecedor_id' => $this->fornecedor->id,
+            'tipo_entrada' => 'manual', 'data_entrada' => now()->toDateString(), 'status' => 'pendente',
+        ]);
+        $compra->itens()->create([
+            'empresa_id' => $this->empresa->id, 'produto_id' => $cerveja->id, 'produto_variacao_id' => $variacao->id,
+            'quantidade' => 12, 'valor_unitario' => 5, 'valor_total' => 60,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->putJson("/dashboard/{$this->empresa->slug}/compras/{$compra->id}/confirmar")
+            ->assertOk();
+
+        $this->assertEquals(20, $variacao->fresh()->estoque_atual);
+        $this->assertEquals(32, $cerveja->fresh()->estoque_atual);
+
+        $this->actingAs($this->admin)
+            ->putJson("/dashboard/{$this->empresa->slug}/compras/{$compra->id}/cancelar")
+            ->assertOk();
+
+        $this->assertEquals(8, $variacao->fresh()->estoque_atual);
+        $this->assertEquals(20, $cerveja->fresh()->estoque_atual);
+    }
+
     public function test_importar_xml_recusa_nota_com_fornecedor_nao_cadastrado(): void
     {
         $xml = $this->xmlNfeFalso(cnpjEmitente: '99.999.999/0001-99');

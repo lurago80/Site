@@ -335,7 +335,10 @@
                                 <div><label>Preço de venda (R$)</label><input type="number" step="0.01" id="pr-preco" style="width:120px"></div>
                                 <div><label>Preço de custo (R$)</label><input type="number" step="0.01" id="pr-custo" style="width:120px"></div>
                                 <div><label>Valor atacado (R$)</label><input type="number" step="0.01" id="pr-valor-atacado" style="width:120px"></div>
-                                <div><label>Estoque atual</label><input type="number" id="pr-estoque" style="width:100px"></div>
+                                <div>
+                                    <label title="Alterar aqui não fica registrado como correção de estoque. Prefira a tela de Correção de estoque (menu Estoque) para contagem física - ela mantém histórico e sincroniza variações.">Estoque atual ⚠️</label>
+                                    <input type="number" id="pr-estoque" style="width:100px">
+                                </div>
                                 <div><label>Estoque mínimo</label><input type="number" id="pr-estoque-minimo" style="width:100px"></div>
                                 <div>
                                     <label>Venda mínima (un.)</label>
@@ -886,7 +889,11 @@
                         <div class="linha-form">
                             <div style="flex:1; min-width:200px">
                                 <label>Produto</label>
-                                <select id="co-item-produto"></select>
+                                <select id="co-item-produto" onchange="aoSelecionarProdutoCompra()"></select>
+                            </div>
+                            <div id="co-item-variacao-wrap" style="display:none; min-width:140px">
+                                <label>Variação</label>
+                                <select id="co-item-variacao"></select>
                             </div>
                             <div><label>Quantidade</label><input type="number" step="0.001" id="co-item-quantidade" style="width:100px"></div>
                             <div><label>Valor unitário</label><input type="number" step="0.0001" id="co-item-valor" style="width:110px"></div>
@@ -2510,6 +2517,15 @@
         const ICONE_EDITAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
         const ICONE_EXCLUIR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>';
 
+        function corEstoque(estoque) {
+            if (estoque === null || estoque === undefined) {
+                return '-';
+            }
+            const numero = Number(estoque);
+            const cor = numero < 0 ? '#c0392b' : '#1a5fb4';
+            return `<strong style="color:${cor}">${numero}</strong>`;
+        }
+
         async function carregarProdutos() {
             await Promise.all([carregarFornecedoresParaSelect(), carregarTabelasFiscaisProduto()]);
             const resp = await fetch(`${base}/produtos`);
@@ -2521,7 +2537,7 @@
                     <td>${p.categoria ?? '-'}</td>
                     <td>${p.tipo}</td>
                     <td>R$ ${Number(p.preco_venda).toFixed(2)}</td>
-                    <td>${p.estoque_atual ?? '-'}</td>
+                    <td>${corEstoque(p.estoque_atual)}</td>
                     <td>${p.fornecedor ? p.fornecedor.razao_social : '-'}</td>
                     <td>${p.ncm ?? '-'}</td>
                     <td>${p.cfop_padrao ?? '-'}</td>
@@ -2889,6 +2905,7 @@
             document.getElementById('pr-custo').value = p.preco_custo ?? '';
             document.getElementById('pr-valor-atacado').value = p.valor_atacado ?? '';
             document.getElementById('pr-estoque').value = p.estoque_atual ?? '';
+            document.getElementById('pr-estoque').dataset.valorOriginal = p.estoque_atual ?? '';
             document.getElementById('pr-estoque-minimo').value = p.estoque_minimo ?? '';
             document.getElementById('pr-quantidade-minima-venda').value = p.quantidade_minima_venda ?? '';
             document.getElementById('pr-peso-liquido').value = p.peso_liquido ?? '';
@@ -2977,6 +2994,7 @@
 
         function limparFormularioProduto() {
             document.getElementById('pr-id').value = '';
+            delete document.getElementById('pr-estoque').dataset.valorOriginal;
             [
                 'pr-codigo', 'pr-codigo-barras', 'pr-nome', 'pr-categoria', 'pr-custo', 'pr-valor-atacado',
                 'pr-estoque', 'pr-estoque-minimo', 'pr-quantidade-minima-venda', 'pr-peso-liquido', 'pr-peso-bruto', 'pr-imagem', 'pr-descricao',
@@ -3136,7 +3154,7 @@
                 const tr = document.createElement('tr');
                 const estoqueCelula = v.produto_vinculado
                     ? `<span title="O estoque vem do produto vinculado">usa o estoque de <strong>${esc(v.produto_vinculado.nome)}</strong>: ${v.produto_vinculado.estoque_atual ?? 'ilimitado'}</span>`
-                    : `<input type="number" min="0" value="${v.estoque_atual}" style="width:90px" onchange="atualizarTamanhoProduto(${v.id}, { estoque_atual: Number(this.value) })">`;
+                    : `<input type="number" min="0" value="${v.estoque_atual}" style="width:90px" title="Alterar aqui não fica registrado como correção de estoque - prefira a tela de Correção de estoque para contagem física" onchange="confirmarEAtualizarEstoqueVariacao(this, ${v.id}, ${v.estoque_atual})">`;
                 tr.innerHTML = `
                     <td>${esc(v.tamanho)}</td>
                     <td>${estoqueCelula}</td>
@@ -3197,6 +3215,25 @@
             });
         }
 
+        function confirmarEAtualizarEstoqueVariacao(input, variacaoId, estoqueAnterior) {
+            if (Number(input.value) === estoqueAnterior) {
+                return;
+            }
+
+            const confirmado = confirm(
+                'Você está alterando o estoque dessa variação direto no cadastro - isso NÃO fica registrado como correção de estoque (sem motivo, sem histórico).\n\n' +
+                'Para contagem física, prefira a tela de Correção de estoque (menu Estoque).\n\n' +
+                'Confirma mesmo assim essa alteração direta?'
+            );
+
+            if (!confirmado) {
+                input.value = estoqueAnterior;
+                return;
+            }
+
+            atualizarTamanhoProduto(variacaoId, { estoque_atual: Number(input.value) });
+        }
+
         async function removerTamanhoProduto(variacaoId) {
             if (!confirm('Remover este tamanho? O estoque dele será perdido.')) return;
             const produtoId = document.getElementById('bloco-pr-tamanhos').dataset.produtoId;
@@ -3206,6 +3243,19 @@
 
         async function salvarProduto() {
             const id = document.getElementById('pr-id').value;
+            const campoEstoque = document.getElementById('pr-estoque');
+            const estoqueOriginal = campoEstoque.dataset.valorOriginal ?? '';
+            if (id && campoEstoque.value !== estoqueOriginal) {
+                const confirmado = confirm(
+                    'Você está alterando o "Estoque atual" direto no cadastro do produto - isso NÃO fica registrado como correção de estoque (sem motivo, sem histórico) e pode causar divergência de novo.\n\n' +
+                    'Para contagem física, prefira a tela de Correção de estoque (menu Estoque).\n\n' +
+                    'Confirma mesmo assim essa alteração direta?'
+                );
+                if (!confirmado) {
+                    return;
+                }
+            }
+
             const dados = {
                 codigo: document.getElementById('pr-codigo').value || null,
                 codigo_barras: document.getElementById('pr-codigo-barras').value || null,
@@ -3619,6 +3669,25 @@
         function preencherSelectProdutoCompra() {
             document.getElementById('co-item-produto').innerHTML = produtosCache
                 .map(p => `<option value="${p.id}">${p.nome}</option>`).join('');
+            aoSelecionarProdutoCompra();
+        }
+
+        function aoSelecionarProdutoCompra() {
+            const produtoId = Number(document.getElementById('co-item-produto').value);
+            const produto = produtosCache.find(p => p.id === produtoId);
+            const wrapVariacao = document.getElementById('co-item-variacao-wrap');
+            const selVariacao = document.getElementById('co-item-variacao');
+
+            const variacoesCompraveis = (produto?.variacoes ?? []).filter(v => !v.produto_vinculado_id);
+
+            if (!produto || variacoesCompraveis.length === 0) {
+                wrapVariacao.style.display = 'none';
+                selVariacao.innerHTML = '';
+                return;
+            }
+
+            wrapVariacao.style.display = '';
+            selVariacao.innerHTML = variacoesCompraveis.map(v => `<option value="${v.id}">${esc(v.tamanho)}</option>`).join('');
         }
 
         function adicionarItemCompra() {
@@ -3626,12 +3695,21 @@
             const quantidade = Number(document.getElementById('co-item-quantidade').value);
             const valorUnitario = Number(document.getElementById('co-item-valor').value);
             const produto = produtosCache.find(p => p.id === produtoId);
+            const wrapVariacao = document.getElementById('co-item-variacao-wrap');
+            const variacaoId = wrapVariacao.style.display !== 'none' ? Number(document.getElementById('co-item-variacao').value) || null : null;
 
             if (!produto || !quantidade || !valorUnitario) {
                 return;
             }
 
-            compraItensRascunho.push({ produto_id: produtoId, nome: produto.nome, quantidade, valor_unitario: valorUnitario });
+            if (wrapVariacao.style.display !== 'none' && !variacaoId) {
+                return;
+            }
+
+            const variacao = variacaoId ? produto.variacoes.find(v => v.id === variacaoId) : null;
+            const nome = variacao ? `${produto.nome} (${variacao.tamanho})` : produto.nome;
+
+            compraItensRascunho.push({ produto_id: produtoId, produto_variacao_id: variacaoId, nome, quantidade, valor_unitario: valorUnitario });
             document.getElementById('co-item-quantidade').value = '';
             document.getElementById('co-item-valor').value = '';
             renderizarItensCompraRascunho();
@@ -3670,7 +3748,7 @@
                 vencimento_conta_pagar: document.getElementById('co-vencimento').value || null,
                 valor_frete: Number(document.getElementById('co-frete').value) || 0,
                 valor_desconto: Number(document.getElementById('co-desconto').value) || 0,
-                itens: compraItensRascunho.map(i => ({ produto_id: i.produto_id, quantidade: i.quantidade, valor_unitario: i.valor_unitario })),
+                itens: compraItensRascunho.map(i => ({ produto_id: i.produto_id, produto_variacao_id: i.produto_variacao_id, quantidade: i.quantidade, valor_unitario: i.valor_unitario })),
             };
 
             const resp = await fetch(`${base}/compras`, { method: 'POST', headers: headersJson, body: JSON.stringify(dados) });
@@ -5147,10 +5225,10 @@
                     (vendas.canceladas.vendas ? ` | Canceladas (fora do total): ${vendas.canceladas.vendas} venda(s), ${brl(vendas.canceladas.valor_total)}` : '');
 
                 document.getElementById('tbody-rv-itens').innerHTML = itens.linhas.map(i => `
-                    <tr>
+                    <tr${i.sem_receita ? ' style="color:var(--cor-texto-suave); font-style:italic;"' : ''}>
                         <td>${i.venda_id}</td><td>${i.data}</td>
                         <td>${i.tipo === 'servico' ? '<span class="selo info">Serviço</span>' : 'Produto'}</td>
-                        <td>${esc(i.produto)}</td>
+                        <td>${esc(i.produto)}${i.sem_receita ? ` <span class="selo info">${esc(i.sem_receita)}</span>` : ''}</td>
                         <td>${esc(i.variacao ?? '-')}</td><td>${i.quantidade}</td>
                         <td>${brl(i.valor_unitario)}</td><td>${brl(i.valor_total)}</td><td>${brl(i.custo_total)}</td>
                     </tr>
@@ -5159,6 +5237,7 @@
                     `${itens.totais.itens} linha(s) - ${itens.totais.quantidade} unidade(s) - total ${brl(itens.totais.valor_total)} - custo ${brl(itens.totais.custo_total)}` +
                     ` | Produtos: ${itens.por_tipo.produtos.itens} linha(s), ${brl(itens.por_tipo.produtos.valor_total)}` +
                     ` | Serviços: ${itens.por_tipo.servicos.itens} linha(s), ${brl(itens.por_tipo.servicos.valor_total)}` +
+                    (itens.sem_receita.itens ? ` | Consumo interno/cortesia (fora do total): ${itens.sem_receita.itens} linha(s), ${itens.sem_receita.quantidade} unidade(s)` : '') +
                     (itens.cancelados.itens ? ` | Cancelados (fora do total): ${itens.cancelados.itens} linha(s), ${itens.cancelados.quantidade} unidade(s), ${brl(itens.cancelados.valor_total)}` : '');
 
                 document.getElementById('tbody-rv-mais-vendidos').innerHTML = maisVendidos.linhas.map(p => `

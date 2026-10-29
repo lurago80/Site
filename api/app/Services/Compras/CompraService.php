@@ -8,6 +8,7 @@ use App\Models\Empresa;
 use App\Models\Fornecedor;
 use App\Models\ItemCompra;
 use App\Models\Produto;
+use App\Models\ProdutoVariacao;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -49,9 +50,16 @@ class CompraService
                 $valorItem = round($quantidade * $valorUnitario, 2);
                 $valorProdutos += $valorItem;
 
+                $variacaoId = $item['produto_variacao_id'] ?? null;
+                if ($variacaoId) {
+                    $variacao = $produto->variacoes()->findOrFail($variacaoId);
+                    abort_if($variacao->produto_vinculado_id !== null, 422, "Esta variação de \"{$produto->nome}\" usa o estoque do produto vinculado - compre o produto vinculado diretamente.");
+                }
+
                 $compra->itens()->create([
                     'empresa_id' => $empresa->id,
                     'produto_id' => $produto->id,
+                    'produto_variacao_id' => $variacaoId,
                     'quantidade' => $quantidade,
                     'valor_unitario' => $valorUnitario,
                     'valor_total' => $valorItem,
@@ -229,8 +237,17 @@ class CompraService
             }
 
             foreach ($compra->itens as $item) {
-                $produto = $item->produto;
-                $produto->increment('estoque_atual', $item->quantidade);
+                $produto = Produto::lockForUpdate()->findOrFail($item->produto_id);
+                $quantidade = $item->quantidade;
+
+                if ($item->produto_variacao_id) {
+                    // Mesma regra da venda (ProdutoVariacao::baixar, na direção inversa):
+                    // entrada soma na variação E no produto pai, numa única baixa - nunca só num dos dois lados.
+                    $variacao = ProdutoVariacao::lockForUpdate()->findOrFail($item->produto_variacao_id);
+                    $variacao->increment('estoque_atual', $quantidade);
+                }
+
+                $produto->increment('estoque_atual', $quantidade);
                 $produto->update(['preco_custo' => $item->valor_unitario]);
             }
 
@@ -264,6 +281,10 @@ class CompraService
             if ($compra->status === 'confirmada') {
                 $compra->loadMissing('itens.produto');
                 foreach ($compra->itens as $item) {
+                    if ($item->produto_variacao_id) {
+                        ProdutoVariacao::lockForUpdate()->find($item->produto_variacao_id)?->decrement('estoque_atual', $item->quantidade);
+                    }
+
                     $item->produto?->decrement('estoque_atual', $item->quantidade);
                 }
             }

@@ -363,6 +363,13 @@ class DashboardController extends Controller
 
                 $anterior = (int) $variacao->estoque_atual;
                 $variacao->update(['estoque_atual' => $dados['estoque_novo']]);
+
+                // O estoque do produto pai é a soma das variações (mesma regra da venda,
+                // que baixa dos dois lados) - sem isto o pai fica fora de sincronia com a
+                // contagem física feita por variação (ex.: cerveja por sabor).
+                if ($produto->estoque_atual !== null) {
+                    $produto->increment('estoque_atual', $dados['estoque_novo'] - $anterior);
+                }
             } else {
                 abort_if($produto->estoque_atual === null, 422, 'Este produto não controla estoque.');
 
@@ -439,12 +446,23 @@ class DashboardController extends Controller
 
         $this->validarProdutoVinculado($empresaAtual->id, $produto, $dados['produto_vinculado_id'] ?? null);
 
-        $variacao = ProdutoVariacao::create($dados + [
-            'empresa_id' => $empresaAtual->id,
-            'produto_id' => $produto->id,
-            'estoque_atual' => $dados['estoque_atual'] ?? 0,
-            'ativo' => $dados['ativo'] ?? true,
-        ]);
+        $estoqueInicial = $dados['estoque_atual'] ?? 0;
+
+        $variacao = DB::transaction(function () use ($dados, $empresaAtual, $produto, $estoqueInicial) {
+            $variacao = ProdutoVariacao::create($dados + [
+                'empresa_id' => $empresaAtual->id,
+                'produto_id' => $produto->id,
+                'estoque_atual' => $estoqueInicial,
+                'ativo' => $dados['ativo'] ?? true,
+            ]);
+
+            // O pai é a soma das variações próprias - a nova variação já entra somada nele.
+            if (($dados['produto_vinculado_id'] ?? null) === null && $estoqueInicial > 0 && $produto->estoque_atual !== null) {
+                $produto->lockForUpdate()->increment('estoque_atual', $estoqueInicial);
+            }
+
+            return $variacao;
+        });
 
         return response()->json($variacao, 201);
     }
@@ -452,9 +470,6 @@ class DashboardController extends Controller
     public function atualizarVariacaoProduto(Request $request, string $empresa, int $produtoId, int $variacaoId)
     {
         $empresaAtual = $request->attributes->get('empresaAtual');
-        $variacao = ProdutoVariacao::where('empresa_id', $empresaAtual->id)
-            ->where('produto_id', $produtoId)
-            ->findOrFail($variacaoId);
 
         $dados = $request->validate([
             'tamanho' => ['sometimes', 'string', 'max:40'],
@@ -467,7 +482,26 @@ class DashboardController extends Controller
             $this->validarProdutoVinculado($empresaAtual->id, Produto::findOrFail($produtoId), $dados['produto_vinculado_id']);
         }
 
-        $variacao->update($dados);
+        $variacao = DB::transaction(function () use ($dados, $empresaAtual, $produtoId, $variacaoId) {
+            $variacao = ProdutoVariacao::where('empresa_id', $empresaAtual->id)
+                ->where('produto_id', $produtoId)
+                ->lockForUpdate()
+                ->findOrFail($variacaoId);
+
+            if (array_key_exists('estoque_atual', $dados) && $variacao->produto_vinculado_id === null) {
+                $diferenca = $dados['estoque_atual'] - (int) $variacao->estoque_atual;
+                $produto = Produto::lockForUpdate()->find($produtoId);
+                // Mesma regra do ajuste manual/venda: o pai é a soma das variações próprias -
+                // editar a variação aqui precisa manter o pai sincronizado.
+                if ($produto !== null && $produto->estoque_atual !== null) {
+                    $produto->increment('estoque_atual', $diferenca);
+                }
+            }
+
+            $variacao->update($dados);
+
+            return $variacao;
+        });
 
         return response()->json($variacao->fresh()->load('produtoVinculado:id,nome,estoque_atual'));
     }
@@ -497,11 +531,23 @@ class DashboardController extends Controller
     public function excluirVariacaoProduto(Request $request, string $empresa, int $produtoId, int $variacaoId)
     {
         $empresaAtual = $request->attributes->get('empresaAtual');
-        $variacao = ProdutoVariacao::where('empresa_id', $empresaAtual->id)
-            ->where('produto_id', $produtoId)
-            ->findOrFail($variacaoId);
 
-        $variacao->delete();
+        DB::transaction(function () use ($empresaAtual, $produtoId, $variacaoId) {
+            $variacao = ProdutoVariacao::where('empresa_id', $empresaAtual->id)
+                ->where('produto_id', $produtoId)
+                ->lockForUpdate()
+                ->findOrFail($variacaoId);
+
+            // Remove o que essa variação somava no pai, pelo mesmo motivo do ajuste/edição.
+            if ($variacao->produto_vinculado_id === null && (int) $variacao->estoque_atual !== 0) {
+                $produto = Produto::lockForUpdate()->find($produtoId);
+                if ($produto !== null && $produto->estoque_atual !== null) {
+                    $produto->decrement('estoque_atual', $variacao->estoque_atual);
+                }
+            }
+
+            $variacao->delete();
+        });
 
         return response()->json(['ok' => true]);
     }
@@ -2354,49 +2400,100 @@ class DashboardController extends Controller
         $fuso = 'America/Sao_Paulo';
         $tipo = $dados['tipo'] ?? 'todos';
 
-        // Inclui produtos e serviços (visitações) - cada item diz de qual tipo é,
-        // para o administrador separar o valor de serviço do valor de produto.
-        $itens = ItemVenda::whereIn('venda_id', $this->vendasNoPeriodo($dados)->select('id'))
+        // Inclui vendas sem receita (consumo interno/cortesia) também - aqui elas
+        // aparecem como linha própria (quantidade visível, valor zerado e marcadas),
+        // em vez de simplesmente sumirem do relatório; só não entram nos totais
+        // de faturamento (ver $linhasComReceita abaixo).
+        $itens = ItemVenda::whereIn('venda_id', $this->vendasNoPeriodo($dados, incluirSemReceita: true)->select('id'))
             ->when($tipo === 'produtos', fn ($q) => $q->whereNotNull('produto_id'))
             ->when($tipo === 'visitacoes', fn ($q) => $q->whereNotNull('agenda_visitacao_id'))
-            ->with(['produto:id,nome', 'produtoVariacao:id,tamanho', 'agendaVisitacao.produto:id,nome', 'venda:id,data_venda'])
+            ->with([
+                'produto:id,nome', 'produtoVariacao:id,tamanho', 'agendaVisitacao.produto:id,nome',
+                'venda:id,data_venda,cortesia,forma_pagamento_id', 'venda.formaPagamento:id,descricao',
+            ])
             ->orderBy('venda_id')
             ->get();
 
-        $linhas = $itens->map(fn (ItemVenda $i) => [
-            'venda_id' => $i->venda_id,
-            'data' => $i->venda->data_venda->copy()->setTimezone($fuso)->format('d/m/Y H:i'),
-            'produto' => $i->agenda_visitacao_id !== null
-                ? ($i->agendaVisitacao?->produto?->nome ?? 'Visita/visitação')
-                : ($i->produto?->nome ?? '(produto removido)'),
-            'variacao' => $i->produtoVariacao?->tamanho,
-            'tipo' => $i->agenda_visitacao_id !== null ? 'servico' : 'produto',
-            'quantidade' => (int) $i->quantidade,
-            'valor_unitario' => round((float) $i->valor_unitario, 2),
-            'valor_total' => round((float) $i->valor_total, 2),
-            'custo_total' => round((float) $i->custo_total, 2),
-        ])->values();
+        // Item de kit "abre" nos componentes reais (ex.: a cerveja escolhida, não
+        // o kit) - mesmo princípio de relatorioProdutosComKitsAbertos, só que aqui
+        // junto com serviços/visitações, que não têm composição e ficam como estão.
+        $linhas = $itens->flatMap(function (ItemVenda $i) use ($fuso) {
+            $semReceita = $i->venda->tipoSemReceita();
+
+            if ($i->agenda_visitacao_id !== null) {
+                return [[
+                    'venda_id' => $i->venda_id,
+                    'data' => $i->venda->data_venda->copy()->setTimezone($fuso)->format('d/m/Y H:i'),
+                    'produto' => $semReceita !== null
+                        ? ($i->agendaVisitacao?->produto?->nome ?? 'Visita/visitação') . " ({$this->rotuloSemReceita($semReceita)})"
+                        : ($i->agendaVisitacao?->produto?->nome ?? 'Visita/visitação'),
+                    'variacao' => null,
+                    'tipo' => 'servico',
+                    'kit' => null,
+                    'sem_receita' => $semReceita,
+                    'quantidade' => (int) $i->quantidade,
+                    'valor_unitario' => $semReceita !== null ? 0.0 : round((float) $i->valor_unitario, 2),
+                    'valor_total' => $semReceita !== null ? 0.0 : round((float) $i->valor_total, 2),
+                    'custo_total' => round((float) $i->custo_total, 2),
+                ]];
+            }
+
+            return collect($this->linhasDoItemVenda($i))->map(function (array $l) use ($i, $fuso, $semReceita) {
+                // "Kit: <nome do kit>" na frente do componente, para não confundir com
+                // produto vendido avulso - mesmo item que apareceria sozinho se vendido
+                // fora do kit. Consumo interno/cortesia leva a marcação em vez (ou além) disso.
+                $produto = $l['kit'] !== null ? "{$l['produto']} (Kit: {$l['kit']})" : $l['produto'];
+                if ($semReceita !== null) {
+                    $produto .= " ({$this->rotuloSemReceita($semReceita)})";
+                }
+
+                return [
+                    'venda_id' => $i->venda_id,
+                    'data' => $i->venda->data_venda->copy()->setTimezone($fuso)->format('d/m/Y H:i'),
+                    'produto' => $produto,
+                    'variacao' => $l['kit'] === null ? $i->produtoVariacao?->tamanho : null,
+                    'tipo' => 'produto',
+                    'kit' => $l['kit'],
+                    'sem_receita' => $semReceita,
+                    'quantidade' => (int) $l['quantidade'],
+                    'valor_unitario' => $semReceita !== null ? 0.0 : round((float) $l['valor_unitario'], 2),
+                    'valor_total' => $semReceita !== null ? 0.0 : round((float) $l['valor_total'], 2),
+                    'custo_total' => round((float) $l['custo_total'], 2),
+                ];
+            });
+        })->values();
 
         $itensCancelados = ItemVenda::whereIn('venda_id', $this->vendasCanceladasNoPeriodo($dados)->select('id'))
             ->when($tipo === 'produtos', fn ($q) => $q->whereNotNull('produto_id'))
             ->when($tipo === 'visitacoes', fn ($q) => $q->whereNotNull('agenda_visitacao_id'))
             ->get();
 
-        $produtos = $linhas->where('tipo', 'produto');
-        $servicos = $linhas->where('tipo', 'servico');
+        // Só as linhas com receita real entram nos totais de faturamento/custo -
+        // consumo interno e cortesia aparecem no relatório (ver $linhas), mas de
+        // forma informativa, sem puxar os totais de venda.
+        $linhasComReceita = $linhas->whereNull('sem_receita');
+        $linhasSemReceita = $linhas->whereNotNull('sem_receita');
+        $produtos = $linhasComReceita->where('tipo', 'produto');
+        $servicos = $linhasComReceita->where('tipo', 'servico');
 
         return response()->json([
             'linhas' => $linhas,
             'totais' => [
-                'itens' => $linhas->count(),
-                'quantidade' => (int) $linhas->sum('quantidade'),
-                'valor_total' => round((float) $linhas->sum('valor_total'), 2),
-                'custo_total' => round((float) $linhas->sum('custo_total'), 2),
+                'itens' => $linhasComReceita->count(),
+                'quantidade' => (int) $linhasComReceita->sum('quantidade'),
+                'valor_total' => round((float) $linhasComReceita->sum('valor_total'), 2),
+                'custo_total' => round((float) $linhasComReceita->sum('custo_total'), 2),
             ],
             // Produtos e serviços separados, para informar ao administrador o valor de cada um.
             'por_tipo' => [
                 'produtos' => ['itens' => $produtos->count(), 'quantidade' => (int) $produtos->sum('quantidade'), 'valor_total' => round((float) $produtos->sum('valor_total'), 2)],
                 'servicos' => ['itens' => $servicos->count(), 'quantidade' => (int) $servicos->sum('quantidade'), 'valor_total' => round((float) $servicos->sum('valor_total'), 2)],
+            ],
+            // Itens de consumo interno/cortesia no período: aparecem em "linhas" com valor
+            // zerado e marcados, mas ficam fora dos totais acima - aqui só a contagem.
+            'sem_receita' => [
+                'itens' => $linhasSemReceita->count(),
+                'quantidade' => (int) $linhasSemReceita->sum('quantidade'),
             ],
             // Itens de vendas canceladas no período: não entram nos totais acima, só informativo.
             'cancelados' => [
@@ -2405,6 +2502,12 @@ class DashboardController extends Controller
                 'valor_total' => round((float) $itensCancelados->sum('valor_total'), 2),
             ],
         ]);
+    }
+
+    /** 'CONSUMO INTERNO' ou 'CORTESIA' para marcar a linha do relatório de itens vendidos. */
+    private function rotuloSemReceita(string $tipoSemReceita): string
+    {
+        return mb_strtoupper($tipoSemReceita);
     }
 
     /** Agrupa os itens do período por produto, somando quantidade e valor vendido. */

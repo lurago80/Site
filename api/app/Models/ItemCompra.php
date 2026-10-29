@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 #[Fillable([
-    'empresa_id', 'compra_id', 'produto_id', 'codigo_produto_fornecedor', 'descricao_xml',
+    'empresa_id', 'compra_id', 'produto_id', 'produto_variacao_id', 'codigo_produto_fornecedor', 'descricao_xml',
     'quantidade', 'valor_unitario', 'valor_total', 'ncm', 'cfop',
 ])]
 class ItemCompra extends Model
@@ -31,5 +31,10 @@ class ItemCompra extends Model
     public function produto(): BelongsTo
     {
         return $this->belongsTo(Produto::class);
+    }
+
+    public function produtoVariacao(): BelongsTo
+    {
+        return $this->belongsTo(ProdutoVariacao::class);
     }
 }

@@ -75,6 +75,67 @@ class DashboardTest extends TestCase
         $response->assertSee('Dashboard');
     }
 
+    /**
+     * Corrigir o estoque de uma variação (ex.: contagem física de cerveja por
+     * sabor) tem que propagar a mesma diferença para o produto pai - igual à
+     * venda, que baixa dos dois lados. Sem isso, o pai fica fora de sincronia
+     * com a soma real das variações.
+     */
+    public function test_ajuste_estoque_de_variacao_propaga_a_diferenca_para_o_produto_pai(): void
+    {
+        $cerveja = Produto::create([
+            'empresa_id' => $this->empresa->id, 'nome' => 'Cerveja', 'tipo' => 'fisico',
+            'preco_venda' => 10, 'preco_custo' => 5, 'estoque_atual' => 30, 'ativo' => true,
+        ]);
+        $variacao = $cerveja->variacoes()->create([
+            'empresa_id' => $this->empresa->id, 'tamanho' => '600ml', 'estoque_atual' => 10, 'ativo' => true,
+        ]);
+
+        $response = $this->actingAs($this->admin)->postJson(
+            "/dashboard/{$this->empresa->slug}/produtos/{$cerveja->id}/ajuste-estoque",
+            ['produto_variacao_id' => $variacao->id, 'estoque_novo' => 6, 'motivo' => 'Contagem física']
+        );
+
+        $response->assertCreated();
+        $this->assertEquals(6, $variacao->fresh()->estoque_atual);
+        $this->assertEquals(26, $cerveja->fresh()->estoque_atual); // 30 - (10 - 6)
+    }
+
+    /**
+     * Mesma regra de sincronização pai↔variação, agora para a edição direta
+     * do tamanho/variação na tela de cadastro do produto (camiseta P/M/G/GG,
+     * por exemplo) - criar, editar e remover uma variação precisa manter o
+     * produto pai = soma das variações próprias.
+     */
+    public function test_variacao_de_produto_mantem_o_pai_sincronizado_ao_criar_editar_e_remover(): void
+    {
+        $camiseta = Produto::create([
+            'empresa_id' => $this->empresa->id, 'nome' => 'Camiseta', 'tipo' => 'fisico',
+            'preco_venda' => 50, 'preco_custo' => 20, 'estoque_atual' => 0, 'ativo' => true,
+        ]);
+
+        // Criar variação com estoque inicial soma no pai.
+        $respCriar = $this->actingAs($this->admin)->postJson(
+            "/dashboard/{$this->empresa->slug}/produtos/{$camiseta->id}/variacoes",
+            ['tamanho' => 'M', 'estoque_atual' => 10]
+        )->assertCreated();
+        $variacaoId = $respCriar->json('id');
+        $this->assertEquals(10, $camiseta->fresh()->estoque_atual);
+
+        // Editar o estoque da variação propaga a diferença pro pai.
+        $this->actingAs($this->admin)->putJson(
+            "/dashboard/{$this->empresa->slug}/produtos/{$camiseta->id}/variacoes/{$variacaoId}",
+            ['estoque_atual' => 6]
+        )->assertOk();
+        $this->assertEquals(6, $camiseta->fresh()->estoque_atual);
+
+        // Remover a variação desconta o que ela somava no pai.
+        $this->actingAs($this->admin)->deleteJson(
+            "/dashboard/{$this->empresa->slug}/produtos/{$camiseta->id}/variacoes/{$variacaoId}"
+        )->assertOk();
+        $this->assertEquals(0, $camiseta->fresh()->estoque_atual);
+    }
+
     public function test_visitante_nao_autenticado_e_redirecionado_ao_login(): void
     {
         $response = $this->get("/dashboard/{$this->empresa->slug}/painel");
@@ -93,7 +154,7 @@ class DashboardTest extends TestCase
         $response = $this->actingAs($this->admin)->getJson("/dashboard/{$this->empresa->slug}/indicadores");
 
         $response->assertOk();
-        $this->assertSame('100.00', $response->json('vendas_mes'));
+        $this->assertSame(100, $response->json('vendas_mes'));
     }
 
     public function test_cadastra_horario_na_agenda(): void
@@ -1153,6 +1214,116 @@ class DashboardTest extends TestCase
      * valor do kit rateado proporcionalmente ao preço de tabela de cada
      * componente (mesmo princípio usado na NFe para kits).
      */
+    /**
+     * O relatório "Itens vendidos" (usado também na tela combinada de
+     * Relatório de Vendas) tem que abrir o kit nos componentes reais -
+     * igual ao relatório de "produtos com kits abertos" - para o kit não
+     * aparecer como 1 linha só escondendo o que tinha dentro.
+     */
+    public function test_relatorio_itens_vendidos_abre_kit_nos_componentes(): void
+    {
+        $ipa = Produto::create([
+            'empresa_id' => $this->empresa->id, 'nome' => 'Cerveja IPA',
+            'tipo' => 'fisico', 'preco_venda' => 20, 'preco_custo' => 8,
+        ]);
+        $pilsen = Produto::create([
+            'empresa_id' => $this->empresa->id, 'nome' => 'Cerveja Pilsen',
+            'tipo' => 'fisico', 'preco_venda' => 10, 'preco_custo' => 4,
+        ]);
+        $kit = Produto::create([
+            'empresa_id' => $this->empresa->id, 'nome' => 'Kit Degustação',
+            'tipo' => 'fisico', 'preco_venda' => 25, 'preco_custo' => 0, 'eh_kit' => true,
+        ]);
+
+        $venda = Venda::create([
+            'empresa_id' => $this->empresa->id, 'canal' => 'pdv', 'tipo_doc' => 'nao_fiscal',
+            'status_pagamento' => 'pago', 'valor_total' => 25, 'data_venda' => now(),
+        ]);
+        ItemVenda::create([
+            'empresa_id' => $this->empresa->id, 'venda_id' => $venda->id, 'produto_id' => $kit->id,
+            'quantidade' => 1, 'valor_unitario' => 25, 'valor_total' => 25,
+            'composicao' => [
+                ['produto_id' => $ipa->id, 'nome' => 'Cerveja IPA', 'variacao_id' => null, 'tamanho' => null, 'quantidade' => 1],
+                ['produto_id' => $pilsen->id, 'nome' => 'Cerveja Pilsen', 'variacao_id' => null, 'tamanho' => null, 'quantidade' => 1],
+            ],
+        ]);
+
+        $resp = $this->actingAs($this->admin)->getJson("/dashboard/{$this->empresa->slug}/itens-vendidos-relatorio")->assertOk();
+
+        $resp->assertJsonCount(2, 'linhas'); // 2 componentes, não o kit
+
+        // O nome do kit aparece junto da descrição do componente, para não
+        // confundir com venda avulsa da mesma cerveja.
+        $produtos = collect($resp->json('linhas'))->pluck('produto');
+        $this->assertTrue($produtos->contains('Cerveja IPA (Kit: Kit Degustação)'));
+        $this->assertTrue($produtos->contains('Cerveja Pilsen (Kit: Kit Degustação)'));
+        $this->assertFalse($produtos->contains('Kit Degustação'));
+
+        $resp->assertJsonPath('totais.valor_total', 25); // soma das linhas fecha com o valor do item original
+    }
+
+    /**
+     * Consumo interno/cortesia não podem sumir do relatório de itens vendidos
+     * (como acontecia antes) - precisam aparecer com a quantidade real, valor
+     * zerado e marcados, para dar pra conferir que o estoque baixou por um
+     * motivo legítimo, sem contar como receita.
+     */
+    public function test_relatorio_itens_vendidos_mostra_consumo_interno_e_cortesia_com_valor_zerado(): void
+    {
+        $produto = Produto::create([
+            'empresa_id' => $this->empresa->id, 'nome' => 'Doces Artesanais',
+            'tipo' => 'fisico', 'preco_venda' => 12.80, 'preco_custo' => 9,
+        ]);
+        $consumo = \App\Models\FormaPagamento::create([
+            'empresa_id' => $this->empresa->id, 'descricao' => 'CONSUMO INTERNO', 'tipo' => 'outro', 'codigo_tpag' => '99', 'ativo' => true,
+        ]);
+
+        $normal = Venda::create([
+            'empresa_id' => $this->empresa->id, 'canal' => 'pdv', 'tipo_doc' => 'nao_fiscal',
+            'status_pagamento' => 'pago', 'valor_total' => 12.80, 'data_venda' => now(),
+        ]);
+        ItemVenda::create([
+            'empresa_id' => $this->empresa->id, 'venda_id' => $normal->id, 'produto_id' => $produto->id,
+            'quantidade' => 1, 'valor_unitario' => 12.80, 'valor_total' => 12.80, 'custo_total' => 9,
+        ]);
+
+        $interno = Venda::create([
+            'empresa_id' => $this->empresa->id, 'canal' => 'pdv', 'tipo_doc' => 'nao_fiscal',
+            'status_pagamento' => 'pago', 'valor_total' => 12.80, 'data_venda' => now(),
+            'forma_pagamento_id' => $consumo->id, 'motivo_desconto' => 'Uso interno',
+        ]);
+        ItemVenda::create([
+            'empresa_id' => $this->empresa->id, 'venda_id' => $interno->id, 'produto_id' => $produto->id,
+            'quantidade' => 1, 'valor_unitario' => 12.80, 'valor_total' => 12.80, 'custo_total' => 9,
+        ]);
+
+        $resp = $this->actingAs($this->admin)->getJson("/dashboard/{$this->empresa->slug}/itens-vendidos-relatorio")->assertOk();
+
+        // As duas linhas aparecem - a de consumo interno não some do relatório.
+        $resp->assertJsonCount(2, 'linhas');
+
+        $linhas = collect($resp->json('linhas'));
+        $linhaInterna = $linhas->firstWhere('venda_id', $interno->id);
+        $this->assertSame('Doces Artesanais (CONSUMO INTERNO)', $linhaInterna['produto']);
+        $this->assertSame(1, $linhaInterna['quantidade']);
+        $this->assertEquals(0, $linhaInterna['valor_total']);
+        $this->assertSame('Consumo interno', $linhaInterna['sem_receita']);
+
+        $linhaNormal = $linhas->firstWhere('venda_id', $normal->id);
+        $this->assertSame('Doces Artesanais', $linhaNormal['produto']);
+        $this->assertSame(12.8, $linhaNormal['valor_total']);
+        $this->assertNull($linhaNormal['sem_receita']);
+
+        // Totais de faturamento continuam só com a venda normal.
+        $resp->assertJsonPath('totais.itens', 1);
+        $resp->assertJsonPath('totais.quantidade', 1);
+        $resp->assertJsonPath('totais.valor_total', 12.8);
+
+        // Consumo interno/cortesia aparecem informativamente à parte.
+        $resp->assertJsonPath('sem_receita.itens', 1);
+        $resp->assertJsonPath('sem_receita.quantidade', 1);
+    }
+
     public function test_relatorio_produtos_com_kits_abertos_soma_avulso_e_componentes_do_kit(): void
     {
         $ipa = Produto::create([

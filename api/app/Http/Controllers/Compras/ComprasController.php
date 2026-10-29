@@ -48,6 +48,7 @@ class ComprasController extends Controller
             'valor_desconto' => ['nullable', 'numeric', 'min:0'],
             'itens' => ['required', 'array', 'min:1'],
             'itens.*.produto_id' => ['required', 'integer'],
+            'itens.*.produto_variacao_id' => ['nullable', 'integer'],
             'itens.*.quantidade' => ['required', 'numeric', 'min:0.001'],
             'itens.*.valor_unitario' => ['required', 'numeric', 'min:0'],
         ]);
