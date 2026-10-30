@@ -2692,6 +2692,48 @@ class DashboardController extends Controller
         ]);
     }
 
+    /**
+     * Relatório simples de produtos vendidos no período: só descrição e
+     * quantidade, pensado para conferência rápida (ex.: bater com a
+     * contagem física do dia). Kit vendido não aparece como um produto à
+     * parte - os itens que compõem ele entram somados no próprio produto,
+     * igual relatorioProdutosComKitsAbertos, só que sem os valores em R$.
+     */
+    public function relatorioProdutosVendidos(Request $request, string $empresa)
+    {
+        $dados = $request->validate([
+            'data_inicio' => ['nullable', 'date'],
+            'data_fim' => ['nullable', 'date'],
+            'canal' => ['nullable', 'in:todos,pdv,site'],
+            'produto_id' => ['nullable', 'integer'],
+        ]);
+
+        $itens = ItemVenda::whereIn('venda_id', $this->vendasNoPeriodo($dados)->select('id'))
+            ->whereNotNull('produto_id')
+            ->with('produto:id,nome')
+            ->get();
+
+        $linhas = $itens->flatMap(fn (ItemVenda $item) => $this->linhasDoItemVenda($item))
+            // Filtra DEPOIS de abrir os kits - o produto escolhido pode só existir
+            // dentro de um kit (produto_id do item original seria o do kit, não o dele).
+            ->when($dados['produto_id'] ?? null, fn ($c, $produtoId) => $c->where('produto_id', (int) $produtoId))
+            ->groupBy('produto')
+            ->map(fn (Collection $grupo) => [
+                'produto' => $grupo->first()['produto'],
+                'quantidade' => (float) $grupo->sum('quantidade'),
+            ])
+            ->sortBy('produto')
+            ->values();
+
+        return response()->json([
+            'linhas' => $linhas,
+            'totais' => [
+                'produtos' => $linhas->count(),
+                'quantidade' => (float) $linhas->sum('quantidade'),
+            ],
+        ]);
+    }
+
     /** Ranking de produtos por quantidade vendida no período. */
     public function relatorioProdutosMaisVendidos(Request $request, string $empresa)
     {

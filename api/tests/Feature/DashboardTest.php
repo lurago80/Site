@@ -1354,6 +1354,76 @@ class DashboardTest extends TestCase
         $resp->assertJsonPath('sem_receita.quantidade', 1);
     }
 
+    /**
+     * Relatório simples de conferência: só produto + quantidade, kit aberto
+     * nos componentes (como o "com kits abertos"), filtrável por produto e
+     * período, sem os valores em R$ que o outro relatório traz.
+     */
+    public function test_relatorio_produtos_vendidos_abre_kit_e_filtra_por_produto_e_periodo(): void
+    {
+        $ipa = Produto::create([
+            'empresa_id' => $this->empresa->id, 'nome' => 'Cerveja IPA',
+            'tipo' => 'fisico', 'preco_venda' => 20, 'preco_custo' => 8,
+        ]);
+        $pilsen = Produto::create([
+            'empresa_id' => $this->empresa->id, 'nome' => 'Cerveja Pilsen',
+            'tipo' => 'fisico', 'preco_venda' => 10, 'preco_custo' => 4,
+        ]);
+        $kit = Produto::create([
+            'empresa_id' => $this->empresa->id, 'nome' => 'Kit Degustação',
+            'tipo' => 'fisico', 'preco_venda' => 25, 'preco_custo' => 0, 'eh_kit' => true,
+        ]);
+
+        $venda = Venda::create([
+            'empresa_id' => $this->empresa->id, 'canal' => 'pdv', 'tipo_doc' => 'nao_fiscal',
+            'status_pagamento' => 'pago', 'valor_total' => 45, 'data_venda' => now(),
+        ]);
+        // IPA avulsa + kit com 1 IPA e 1 Pilsen dentro - IPA deve somar 2 (1 avulsa + 1 do kit).
+        ItemVenda::create([
+            'empresa_id' => $this->empresa->id, 'venda_id' => $venda->id, 'produto_id' => $ipa->id,
+            'quantidade' => 1, 'valor_unitario' => 20, 'valor_total' => 20,
+        ]);
+        ItemVenda::create([
+            'empresa_id' => $this->empresa->id, 'venda_id' => $venda->id, 'produto_id' => $kit->id,
+            'quantidade' => 1, 'valor_unitario' => 25, 'valor_total' => 25,
+            'composicao' => [
+                ['produto_id' => $ipa->id, 'nome' => 'Cerveja IPA', 'variacao_id' => null, 'tamanho' => null, 'quantidade' => 1],
+                ['produto_id' => $pilsen->id, 'nome' => 'Cerveja Pilsen', 'variacao_id' => null, 'tamanho' => null, 'quantidade' => 1],
+            ],
+        ]);
+
+        // Venda de ontem - fora do filtro de período de hoje.
+        $ontem = Venda::create([
+            'empresa_id' => $this->empresa->id, 'canal' => 'pdv', 'tipo_doc' => 'nao_fiscal',
+            'status_pagamento' => 'pago', 'valor_total' => 10, 'data_venda' => now()->subDay(),
+        ]);
+        ItemVenda::create([
+            'empresa_id' => $this->empresa->id, 'venda_id' => $ontem->id, 'produto_id' => $pilsen->id,
+            'quantidade' => 1, 'valor_unitario' => 10, 'valor_total' => 10,
+        ]);
+
+        $hoje = now()->format('Y-m-d');
+        $resp = $this->actingAs($this->admin)
+            ->getJson("/dashboard/{$this->empresa->slug}/produtos-vendidos-relatorio?data_inicio={$hoje}&data_fim={$hoje}")
+            ->assertOk();
+
+        // Só produto e quantidade, kit não aparece como produto à parte.
+        $resp->assertJsonCount(2, 'linhas');
+        $linhas = collect($resp->json('linhas'))->keyBy('produto');
+        $this->assertSame(['produto', 'quantidade'], array_keys($linhas->first()));
+        $this->assertEquals(2, $linhas['Cerveja IPA']['quantidade']);
+        $this->assertEquals(1, $linhas['Cerveja Pilsen']['quantidade']);
+        $this->assertFalse($linhas->has('Kit Degustação'));
+
+        // Filtro por produto.
+        $resp->assertJsonPath('totais.quantidade', 3);
+        $soIpa = $this->getJson("/dashboard/{$this->empresa->slug}/produtos-vendidos-relatorio?data_inicio={$hoje}&data_fim={$hoje}&produto_id={$ipa->id}")
+            ->assertOk();
+        $soIpa->assertJsonCount(1, 'linhas');
+        $soIpa->assertJsonPath('linhas.0.produto', 'Cerveja IPA');
+        $soIpa->assertJsonPath('linhas.0.quantidade', 2);
+    }
+
     public function test_relatorio_produtos_com_kits_abertos_soma_avulso_e_componentes_do_kit(): void
     {
         $ipa = Produto::create([

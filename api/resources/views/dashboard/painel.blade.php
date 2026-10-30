@@ -175,6 +175,7 @@
                 <button onclick="mostrarSecao('relatorio-cortesia', this)">Cortesia / Consumo Interno</button>
                 <button onclick="mostrarSecao('relatorio-entrada-notas', this)">Relatório de Entrada de Notas</button>
                 <button onclick="mostrarSecao('relatorio-produtos-kits-abertos', this)">Produtos (com kits abertos)</button>
+                <button onclick="mostrarSecao('relatorio-produtos-vendidos', this)">Produtos vendidos (conferência)</button>
 
                 <div class="grupo-label">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
@@ -1648,6 +1649,33 @@
                 </div>
             </section>
 
+            <section id="secao-relatorio-produtos-vendidos" class="secao">
+                <h1>Produtos vendidos (conferência)</h1>
+                <p style="font-size:12px; color:var(--cor-texto-suave);">
+                    Só descrição e quantidade vendida no período, para bater com a contagem física.
+                    Kit vendido não aparece como produto à parte - os itens que compõem ele entram
+                    somados no próprio produto (igual "Produtos (com kits abertos)", sem os valores em R$).
+                </p>
+                <div class="card">
+                    <div class="linha-form">
+                        <div><label>De</label><input type="date" id="rpv-inicio"></div>
+                        <div><label>Até</label><input type="date" id="rpv-fim"></div>
+                        <div style="flex:1; min-width:200px">
+                            <label>Produto</label>
+                            <select id="rpv-produto"><option value="">Todos os produtos</option></select>
+                        </div>
+                        <div><button class="acao" onclick="carregarRelatorioProdutosVendidos()">Consultar</button></div>
+                        <div><button class="secundario" onclick="exportarRelatorioProdutosVendidosExcel()">Exportar Excel</button></div>
+                    </div>
+                    <table>
+                        <thead><tr><th>Produto</th><th>Quantidade vendida</th></tr></thead>
+                        <tbody id="tbody-rpv"></tbody>
+                        <tfoot id="tfoot-rpv"></tfoot>
+                    </table>
+                    <p class="msg" id="msg-rpv"></p>
+                </div>
+            </section>
+
             <section id="secao-bancos" class="secao">
                 <h1>Bancos</h1>
                 <div class="card">
@@ -2296,6 +2324,7 @@
             'relatorio-cortesia': carregarRelatorioCortesia,
             'relatorio-entrada-notas': carregarRelatorioEntradaNotas,
             'relatorio-produtos-kits-abertos': preencherSelectProdutoKitsAbertos,
+            'relatorio-produtos-vendidos': preencherSelectProdutoVendidos,
             bancos: carregarBancos,
             usuarios: carregarUsuarios,
             parametros: carregarConfigOperacional,
@@ -3662,6 +3691,57 @@
                 .concat(d.linhas.map(l => [l.venda_id, l.data, csvTxt(l.canal), csvTxt(l.produto), csvTxt(l.kit || ''), l.quantidade, csvNum(l.valor_unitario), csvNum(l.valor_total), csvNum(l.valor_pedido), csvNum(l.desconto_pedido)]));
 
             baixarCsv(`produtos-kits-abertos_${periodo}.csv`, linhas);
+        }
+
+        async function preencherSelectProdutoVendidos() {
+            const sel = document.getElementById('rpv-produto');
+            if (sel.dataset.preenchido) return;
+
+            const resp = await fetch(`${base}/produtos`);
+            const produtos = await resp.json();
+            sel.innerHTML = '<option value="">Todos os produtos</option>' +
+                produtos.filter(p => !p.eh_kit).map(p => `<option value="${p.id}">${esc(p.nome)}</option>`).join('');
+            sel.dataset.preenchido = '1';
+        }
+
+        async function carregarRelatorioProdutosVendidos() {
+            await preencherSelectProdutoVendidos();
+
+            const params = new URLSearchParams();
+            const inicio = document.getElementById('rpv-inicio').value;
+            const fim = document.getElementById('rpv-fim').value;
+            const produtoId = document.getElementById('rpv-produto').value;
+            if (inicio) params.set('data_inicio', inicio);
+            if (fim) params.set('data_fim', fim);
+            if (produtoId) params.set('produto_id', produtoId);
+
+            const msg = document.getElementById('msg-rpv');
+            const resp = await fetch(`${base}/produtos-vendidos-relatorio?${params}`);
+            if (!resp.ok) { msg.className = 'msg erro'; msg.textContent = 'Não foi possível carregar o relatório.'; return; }
+            msg.textContent = '';
+
+            const { linhas, totais } = await resp.json();
+            ultimosRelatorios['produtos-vendidos'] = { linhas, totais, inicio, fim };
+
+            document.getElementById('tbody-rpv').innerHTML = linhas.map(l => `
+                <tr><td>${esc(l.produto)}</td><td>${l.quantidade}</td></tr>
+            `).join('') || '<tr><td colspan="2">Nenhum produto vendido no período.</td></tr>';
+
+            document.getElementById('tfoot-rpv').innerHTML = linhas.length ? `
+                <tr style="font-weight:700;"><td>Total (${totais.produtos} produto(s))</td><td>${totais.quantidade}</td></tr>
+            ` : '';
+        }
+
+        function exportarRelatorioProdutosVendidosExcel() {
+            const d = ultimosRelatorios['produtos-vendidos'];
+            if (!d) { alert('Consulte o relatório antes de exportar.'); return; }
+            const periodo = `${d.inicio || 'inicio'}_a_${d.fim || 'hoje'}`;
+
+            const linhas = [['Produto', 'Quantidade vendida']]
+                .concat(d.linhas.map(l => [csvTxt(l.produto), l.quantidade]))
+                .concat([['Total', d.totais.quantidade]]);
+
+            baixarCsv(`produtos-vendidos_${periodo}.csv`, linhas);
         }
 
         async function carregarProdutosParaSelectCompra() {
