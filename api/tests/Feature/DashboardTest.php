@@ -1355,11 +1355,11 @@ class DashboardTest extends TestCase
     }
 
     /**
-     * Relatório simples de conferência: só produto + quantidade, kit aberto
-     * nos componentes (como o "com kits abertos"), filtrável por produto e
-     * período, sem os valores em R$ que o outro relatório traz.
+     * Relatório de conferência: entrada (compra confirmada), saída (venda,
+     * com kit aberto nos componentes) e saldo do período por produto, com
+     * os movimentos que formam cada número (para expandir na tela).
      */
-    public function test_relatorio_produtos_vendidos_abre_kit_e_filtra_por_produto_e_periodo(): void
+    public function test_relatorio_produtos_vendidos_mostra_entrada_saida_saldo_e_filtra_por_produto_e_periodo(): void
     {
         $ipa = Produto::create([
             'empresa_id' => $this->empresa->id, 'nome' => 'Cerveja IPA',
@@ -1372,6 +1372,9 @@ class DashboardTest extends TestCase
         $kit = Produto::create([
             'empresa_id' => $this->empresa->id, 'nome' => 'Kit Degustação',
             'tipo' => 'fisico', 'preco_venda' => 25, 'preco_custo' => 0, 'eh_kit' => true,
+        ]);
+        $fornecedor = \App\Models\Fornecedor::create([
+            'empresa_id' => $this->empresa->id, 'razao_social' => 'Fornecedor Teste RPV', 'cnpj' => '22.222.222/0001-22',
         ]);
 
         $venda = Venda::create([
@@ -1392,7 +1395,28 @@ class DashboardTest extends TestCase
             ],
         ]);
 
-        // Venda de ontem - fora do filtro de período de hoje.
+        // Entrada: compra confirmada de 10 IPA hoje - só compra CONFIRMADA conta
+        // como entrada (é quando o estoque realmente sobe).
+        $compraConfirmada = Compra::create([
+            'empresa_id' => $this->empresa->id, 'fornecedor_id' => $fornecedor->id, 'numero_nota' => '999',
+            'tipo_entrada' => 'manual', 'data_entrada' => now()->toDateString(), 'status' => 'confirmada',
+        ]);
+        $compraConfirmada->itens()->create([
+            'empresa_id' => $this->empresa->id, 'produto_id' => $ipa->id,
+            'quantidade' => 10, 'valor_unitario' => 8, 'valor_total' => 80,
+        ]);
+
+        // Compra pendente não conta como entrada - estoque ainda não subiu.
+        $compraPendente = Compra::create([
+            'empresa_id' => $this->empresa->id, 'fornecedor_id' => $fornecedor->id,
+            'tipo_entrada' => 'manual', 'data_entrada' => now()->toDateString(), 'status' => 'pendente',
+        ]);
+        $compraPendente->itens()->create([
+            'empresa_id' => $this->empresa->id, 'produto_id' => $ipa->id,
+            'quantidade' => 100, 'valor_unitario' => 8, 'valor_total' => 800,
+        ]);
+
+        // Venda e compra de ontem - fora do filtro de período de hoje.
         $ontem = Venda::create([
             'empresa_id' => $this->empresa->id, 'canal' => 'pdv', 'tipo_doc' => 'nao_fiscal',
             'status_pagamento' => 'pago', 'valor_total' => 10, 'data_venda' => now()->subDay(),
@@ -1407,21 +1431,32 @@ class DashboardTest extends TestCase
             ->getJson("/dashboard/{$this->empresa->slug}/produtos-vendidos-relatorio?data_inicio={$hoje}&data_fim={$hoje}")
             ->assertOk();
 
-        // Só produto e quantidade, kit não aparece como produto à parte.
+        // Kit não aparece como produto à parte.
         $resp->assertJsonCount(2, 'linhas');
         $linhas = collect($resp->json('linhas'))->keyBy('produto');
-        $this->assertSame(['produto', 'quantidade'], array_keys($linhas->first()));
-        $this->assertEquals(2, $linhas['Cerveja IPA']['quantidade']);
-        $this->assertEquals(1, $linhas['Cerveja Pilsen']['quantidade']);
         $this->assertFalse($linhas->has('Kit Degustação'));
 
+        // IPA: entrada 10 (só a confirmada), saída 2 (1 avulsa + 1 do kit), saldo 8.
+        $this->assertEquals(10, $linhas['Cerveja IPA']['entrada']);
+        $this->assertEquals(2, $linhas['Cerveja IPA']['saida']);
+        $this->assertEquals(8, $linhas['Cerveja IPA']['saldo']);
+        $this->assertCount(3, $linhas['Cerveja IPA']['movimentos']); // 1 entrada + 2 saídas (venda avulsa e o componente do kit, cada um seu movimento)
+
+        // Pilsen: só saída 1 (dentro do kit), sem entrada - saldo negativo.
+        $this->assertEquals(0, $linhas['Cerveja Pilsen']['entrada']);
+        $this->assertEquals(1, $linhas['Cerveja Pilsen']['saida']);
+        $this->assertEquals(-1, $linhas['Cerveja Pilsen']['saldo']);
+
+        $resp->assertJsonPath('totais.entrada', 10);
+        $resp->assertJsonPath('totais.saida', 3);
+        $resp->assertJsonPath('totais.saldo', 7);
+
         // Filtro por produto.
-        $resp->assertJsonPath('totais.quantidade', 3);
         $soIpa = $this->getJson("/dashboard/{$this->empresa->slug}/produtos-vendidos-relatorio?data_inicio={$hoje}&data_fim={$hoje}&produto_id={$ipa->id}")
             ->assertOk();
         $soIpa->assertJsonCount(1, 'linhas');
         $soIpa->assertJsonPath('linhas.0.produto', 'Cerveja IPA');
-        $soIpa->assertJsonPath('linhas.0.quantidade', 2);
+        $soIpa->assertJsonPath('linhas.0.saldo', 8);
     }
 
     public function test_relatorio_produtos_com_kits_abertos_soma_avulso_e_componentes_do_kit(): void

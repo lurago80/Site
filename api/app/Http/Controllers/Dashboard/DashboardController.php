@@ -2693,11 +2693,10 @@ class DashboardController extends Controller
     }
 
     /**
-     * Relatório simples de produtos vendidos no período: só descrição e
-     * quantidade, pensado para conferência rápida (ex.: bater com a
-     * contagem física do dia). Kit vendido não aparece como um produto à
-     * parte - os itens que compõem ele entram somados no próprio produto,
-     * igual relatorioProdutosComKitsAbertos, só que sem os valores em R$.
+     * Relatório de conferência de estoque: entrada (compras confirmadas),
+     * saída (vendas, com kit aberto nos componentes) e saldo do período por
+     * produto. Cada linha pode ser expandida nos movimentos que a formam
+     * (mesmo princípio do "seta ▸" do relatório de entrada de notas).
      */
     public function relatorioProdutosVendidos(Request $request, string $empresa)
     {
@@ -2708,20 +2707,64 @@ class DashboardController extends Controller
             'produto_id' => ['nullable', 'integer'],
         ]);
 
-        $itens = ItemVenda::whereIn('venda_id', $this->vendasNoPeriodo($dados)->select('id'))
+        $empresaAtual = $request->attributes->get('empresaAtual');
+        $fuso = 'America/Sao_Paulo';
+
+        // ---- Saída: vendas no período, com kit aberto nos componentes reais. ----
+        $itensVenda = ItemVenda::whereIn('venda_id', $this->vendasNoPeriodo($dados)->select('id'))
             ->whereNotNull('produto_id')
-            ->with('produto:id,nome')
+            ->with(['produto:id,nome', 'venda:id,data_venda'])
             ->get();
 
-        $linhas = $itens->flatMap(fn (ItemVenda $item) => $this->linhasDoItemVenda($item))
+        $movimentosSaida = $itensVenda->flatMap(function (ItemVenda $item) use ($fuso) {
+            return collect($this->linhasDoItemVenda($item))->map(fn (array $l) => [
+                'produto_id' => $l['produto_id'],
+                'produto' => $l['produto'],
+                'quantidade' => $l['quantidade'],
+                'tipo' => 'Saída',
+                'data' => $item->venda->data_venda->copy()->setTimezone($fuso)->format('d/m/Y H:i'),
+                'documento' => $l['kit'] !== null ? "Venda #{$item->venda_id} (Kit: {$l['kit']})" : "Venda #{$item->venda_id}",
+            ]);
+        });
+
+        // ---- Entrada: só compras já confirmadas (é quando o estoque realmente
+        // sobe - ver CompraService::confirmar) - pendente/cancelada ficam de fora. ----
+        $itensCompra = ItemCompra::whereNotNull('produto_id')
+            ->whereHas('compra', fn ($q) => $q
+                ->where('empresa_id', $empresaAtual->id)
+                ->where('status', 'confirmada')
+                ->when($dados['data_inicio'] ?? null, fn ($q2, $d) => $q2->where('data_entrada', '>=', \Illuminate\Support\Carbon::parse($d, $fuso)->startOfDay()))
+                ->when($dados['data_fim'] ?? null, fn ($q2, $d) => $q2->where('data_entrada', '<=', \Illuminate\Support\Carbon::parse($d, $fuso)->endOfDay())))
+            ->with(['produto:id,nome', 'compra:id,numero_nota,data_entrada'])
+            ->get();
+
+        $movimentosEntrada = $itensCompra->map(fn (ItemCompra $item) => [
+            'produto_id' => $item->produto_id,
+            'produto' => $item->produto?->nome ?? '(produto removido)',
+            'quantidade' => (float) $item->quantidade,
+            'tipo' => 'Entrada',
+            'data' => $item->compra->data_entrada?->format('d/m/Y') ?? '-',
+            'documento' => $item->compra->numero_nota ? "NF {$item->compra->numero_nota}" : "Compra #{$item->compra_id}",
+        ]);
+
+        $linhas = $movimentosSaida->concat($movimentosEntrada)
             // Filtra DEPOIS de abrir os kits - o produto escolhido pode só existir
             // dentro de um kit (produto_id do item original seria o do kit, não o dele).
             ->when($dados['produto_id'] ?? null, fn ($c, $produtoId) => $c->where('produto_id', (int) $produtoId))
-            ->groupBy('produto')
-            ->map(fn (Collection $grupo) => [
-                'produto' => $grupo->first()['produto'],
-                'quantidade' => (float) $grupo->sum('quantidade'),
-            ])
+            ->groupBy('produto_id')
+            ->map(function (Collection $grupo) {
+                $entrada = (float) $grupo->where('tipo', 'Entrada')->sum('quantidade');
+                $saida = (float) $grupo->where('tipo', 'Saída')->sum('quantidade');
+
+                return [
+                    'produto_id' => $grupo->first()['produto_id'],
+                    'produto' => $grupo->first()['produto'],
+                    'entrada' => $entrada,
+                    'saida' => $saida,
+                    'saldo' => round($entrada - $saida, 3),
+                    'movimentos' => $grupo->sortBy('data')->values(),
+                ];
+            })
             ->sortBy('produto')
             ->values();
 
@@ -2729,7 +2772,9 @@ class DashboardController extends Controller
             'linhas' => $linhas,
             'totais' => [
                 'produtos' => $linhas->count(),
-                'quantidade' => (float) $linhas->sum('quantidade'),
+                'entrada' => (float) $linhas->sum('entrada'),
+                'saida' => (float) $linhas->sum('saida'),
+                'saldo' => round((float) $linhas->sum('saldo'), 3),
             ],
         ]);
     }

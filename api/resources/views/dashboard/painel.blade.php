@@ -1652,9 +1652,10 @@
             <section id="secao-relatorio-produtos-vendidos" class="secao">
                 <h1>Produtos vendidos (conferência)</h1>
                 <p style="font-size:12px; color:var(--cor-texto-suave);">
-                    Só descrição e quantidade vendida no período, para bater com a contagem física.
-                    Kit vendido não aparece como produto à parte - os itens que compõem ele entram
-                    somados no próprio produto (igual "Produtos (com kits abertos)", sem os valores em R$).
+                    Entrada (compras confirmadas), saída (vendas) e saldo do período por produto, para
+                    bater com a contagem física. Kit vendido não aparece como produto à parte - os itens
+                    que compõem ele entram somados no próprio produto. Clique na seta para ver os
+                    movimentos (notas de entrada e vendas) que formam os números da linha.
                 </p>
                 <div class="card">
                     <div class="linha-form">
@@ -1668,7 +1669,7 @@
                         <div><button class="secundario" onclick="exportarRelatorioProdutosVendidosExcel()">Exportar Excel</button></div>
                     </div>
                     <table>
-                        <thead><tr><th>Produto</th><th>Quantidade vendida</th></tr></thead>
+                        <thead><tr><th>Produto</th><th>Entrada</th><th>Saída</th><th>Saldo do período</th><th></th></tr></thead>
                         <tbody id="tbody-rpv"></tbody>
                         <tfoot id="tfoot-rpv"></tfoot>
                     </table>
@@ -3723,13 +3724,47 @@
             const { linhas, totais } = await resp.json();
             ultimosRelatorios['produtos-vendidos'] = { linhas, totais, inicio, fim };
 
-            document.getElementById('tbody-rpv').innerHTML = linhas.map(l => `
-                <tr><td>${esc(l.produto)}</td><td>${l.quantidade}</td></tr>
-            `).join('') || '<tr><td colspan="2">Nenhum produto vendido no período.</td></tr>';
+            document.getElementById('tbody-rpv').innerHTML = linhas.map((l, i) => {
+                const chave = l.produto_id ?? `x${i}`;
+                return `
+                <tr>
+                    <td>${esc(l.produto)}</td><td>${l.entrada}</td><td>${l.saida}</td>
+                    <td><strong>${l.saldo}</strong></td>
+                    <td><button type="button" class="secundario" style="padding:2px 8px;" onclick="alternarMovimentosProdutoVendido('${chave}')">Movimentos <span id="seta-rpv-${chave}">▸</span></button></td>
+                </tr>
+                <tr id="movimentos-rpv-${chave}" style="display:none;">
+                    <td colspan="5" style="background:var(--cor-fundo-suave, #f7f7f9);">
+                        <table style="margin:4px 0;">
+                            <thead><tr><th>Data</th><th>Tipo</th><th>Documento</th><th>Quantidade</th></tr></thead>
+                            <tbody>
+                                ${l.movimentos.map(m => `
+                                    <tr>
+                                        <td>${m.data}</td>
+                                        <td>${m.tipo === 'Entrada' ? '<span class="selo info">Entrada</span>' : 'Saída'}</td>
+                                        <td>${esc(m.documento)}</td>
+                                        <td>${m.quantidade}</td>
+                                    </tr>
+                                `).join('') || '<tr><td colspan="4">Sem movimentos.</td></tr>'}
+                            </tbody>
+                        </table>
+                    </td>
+                </tr>
+            `;
+            }).join('') || '<tr><td colspan="5">Nenhum movimento no período.</td></tr>';
 
             document.getElementById('tfoot-rpv').innerHTML = linhas.length ? `
-                <tr style="font-weight:700;"><td>Total (${totais.produtos} produto(s))</td><td>${totais.quantidade}</td></tr>
+                <tr style="font-weight:700;">
+                    <td>Total (${totais.produtos} produto(s))</td><td>${totais.entrada}</td><td>${totais.saida}</td><td>${totais.saldo}</td><td></td>
+                </tr>
             ` : '';
+        }
+
+        function alternarMovimentosProdutoVendido(chave) {
+            const linha = document.getElementById(`movimentos-rpv-${chave}`);
+            const seta = document.getElementById(`seta-rpv-${chave}`);
+            const aberto = linha.style.display !== 'none';
+            linha.style.display = aberto ? 'none' : '';
+            seta.textContent = aberto ? '▸' : '▾';
         }
 
         function exportarRelatorioProdutosVendidosExcel() {
@@ -3737,9 +3772,14 @@
             if (!d) { alert('Consulte o relatório antes de exportar.'); return; }
             const periodo = `${d.inicio || 'inicio'}_a_${d.fim || 'hoje'}`;
 
-            const linhas = [['Produto', 'Quantidade vendida']]
-                .concat(d.linhas.map(l => [csvTxt(l.produto), l.quantidade]))
-                .concat([['Total', d.totais.quantidade]]);
+            const linhas = [['--- Resumo por produto ---']]
+                .concat([['Produto', 'Entrada', 'Saída', 'Saldo do período']])
+                .concat(d.linhas.map(l => [csvTxt(l.produto), l.entrada, l.saida, l.saldo]))
+                .concat([['Total', d.totais.entrada, d.totais.saida, d.totais.saldo]])
+                .concat([[]])
+                .concat([['--- Movimentos ---']])
+                .concat([['Produto', 'Data', 'Tipo', 'Documento', 'Quantidade']])
+                .concat(d.linhas.flatMap(l => l.movimentos.map(m => [csvTxt(l.produto), m.data, csvTxt(m.tipo), csvTxt(m.documento), m.quantidade])));
 
             baixarCsv(`produtos-vendidos_${periodo}.csv`, linhas);
         }
