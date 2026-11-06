@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Compra;
 use App\Models\ContaPagar;
 use App\Models\Empresa;
+use App\Models\LancamentoPlanoConta;
 use App\Models\Fornecedor;
 use App\Models\Plano;
 use App\Models\Produto;
@@ -149,6 +150,14 @@ class ComprasTest extends TestCase
             'compra_id' => $compra->id,
             'vencimento' => '2026-11-22',
         ]);
+
+        // O lançamento no plano de contas (001.018) entra pela data do
+        // vencimento, não pela emissão/entrada da nota - corrigir o vencimento
+        // precisa mover o lançamento junto.
+        $this->assertSame(
+            '2026-11-22',
+            LancamentoPlanoConta::where('compra_id', $compra->id)->value('data')->toDateString()
+        );
     }
 
     public function test_confirmar_compra_manual_incrementa_estoque_e_gera_conta_a_pagar(): void

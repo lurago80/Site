@@ -91,6 +91,11 @@ class CompraService
                 ->where('status', 'em_aberto')
                 ->update(['vencimento' => $dados['vencimento_conta_pagar']]);
 
+            // O lançamento no plano de contas usa o vencimento, não a emissão/entrada
+            // da nota (ver LancamentoCompraService) - corrigir o vencimento precisa
+            // mover o lançamento junto, senão ele fica com a data antiga.
+            $this->lancamentoCompraService->registrar($compra);
+
             return $compra->fresh('itens.produto');
         }
 
