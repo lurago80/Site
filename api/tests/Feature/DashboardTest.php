@@ -154,7 +154,32 @@ class DashboardTest extends TestCase
         $response = $this->actingAs($this->admin)->getJson("/dashboard/{$this->empresa->slug}/indicadores");
 
         $response->assertOk();
-        $this->assertSame(100, $response->json('vendas_mes'));
+        $this->assertSame(100, $response->json('vendas_periodo'));
+    }
+
+    public function test_indicadores_aceita_filtro_de_periodo_customizado(): void
+    {
+        Venda::create([
+            'empresa_id' => $this->empresa->id, 'canal' => 'pdv', 'tipo_doc' => 'nao_fiscal',
+            'status_pagamento' => 'pago', 'valor_total' => 100, 'data_venda' => '2026-01-10',
+        ]);
+        Venda::create([
+            'empresa_id' => $this->empresa->id, 'canal' => 'pdv', 'tipo_doc' => 'nao_fiscal',
+            'status_pagamento' => 'pago', 'valor_total' => 50, 'data_venda' => now(),
+        ]);
+
+        $resp = $this->actingAs($this->admin)->getJson(
+            "/dashboard/{$this->empresa->slug}/indicadores?data_inicio=2026-01-01&data_fim=2026-01-31"
+        )->assertOk();
+
+        $resp->assertJsonPath('periodo_inicio', '2026-01-01');
+        $resp->assertJsonPath('periodo_fim', '2026-01-31');
+        $this->assertSame(100, $resp->json('vendas_periodo'));
+        $this->assertSame(1, $resp->json('vendas_periodo_qtd'));
+
+        $this->actingAs($this->admin)
+            ->getJson("/dashboard/{$this->empresa->slug}/indicadores?data_inicio=2026-02-01&data_fim=2026-01-01")
+            ->assertStatus(422);
     }
 
     public function test_cadastra_horario_na_agenda(): void

@@ -63,6 +63,11 @@ class DashboardController extends Controller
 
     public function indicadores(Request $request, string $empresa)
     {
+        $dados = $request->validate([
+            'data_inicio' => ['nullable', 'date'],
+            'data_fim' => ['nullable', 'date'],
+        ]);
+
         $empresaAtual = $request->attributes->get('empresaAtual');
         $fuso = 'America/Sao_Paulo';
         $agora = now($fuso);
@@ -83,17 +88,25 @@ class DashboardController extends Controller
         $fimMes = $agora->copy()->endOfMonth()->toDateString();
         $hoje = $agora->toDateString();
 
-        // Vendas do mês e de hoje reaproveitam o mesmo filtro dos relatórios
+        // Os cards/gráficos de vendas usam o período escolhido no filtro do
+        // painel; sem filtro, cai no padrão de sempre (mês atual). "Vendas
+        // hoje", vagas, ocupação e próximas visitas são sempre "agora" -
+        // não fazem sentido filtrados por um período passado.
+        $periodoInicio = $dados['data_inicio'] ?? $inicioMes;
+        $periodoFim = $dados['data_fim'] ?? $fimMes;
+        abort_if($periodoInicio > $periodoFim, 422, 'A data inicial não pode ser depois da data final.');
+
+        // Vendas do período e de hoje reaproveitam o mesmo filtro dos relatórios
         // (exclui canceladas, cortesia e consumo interno) - evita o painel
         // mostrar um número de faturamento diferente do resto do sistema.
-        $vendasMesQuery = $this->vendasNoPeriodo(['data_inicio' => $inicioMes, 'data_fim' => $fimMes]);
-        $vendasMesCount = (clone $vendasMesQuery)->count();
-        $vendasMesValor = round((float) (clone $vendasMesQuery)->sum('valor_total'), 2);
-        $ticketMedioMes = $vendasMesCount > 0 ? round($vendasMesValor / $vendasMesCount, 2) : 0.0;
+        $vendasPeriodoQuery = $this->vendasNoPeriodo(['data_inicio' => $periodoInicio, 'data_fim' => $periodoFim]);
+        $vendasPeriodoCount = (clone $vendasPeriodoQuery)->count();
+        $vendasPeriodoValor = round((float) (clone $vendasPeriodoQuery)->sum('valor_total'), 2);
+        $ticketMedioPeriodo = $vendasPeriodoCount > 0 ? round($vendasPeriodoValor / $vendasPeriodoCount, 2) : 0.0;
         // Soma comissão do vendedor/guia e do atendente - são papéis diferentes,
-        // mas ambos entram no total de comissões a pagar no mês.
-        $comissoesMes = round(
-            (float) (clone $vendasMesQuery)->sum('comissao') + (float) (clone $vendasMesQuery)->sum('comissao_atendente'),
+        // mas ambos entram no total de comissões a pagar no período.
+        $comissoesPeriodo = round(
+            (float) (clone $vendasPeriodoQuery)->sum('comissao') + (float) (clone $vendasPeriodoQuery)->sum('comissao_atendente'),
             2
         );
 
@@ -104,23 +117,23 @@ class DashboardController extends Controller
         $contasPagarAberto = round((float) ContaPagar::where('empresa_id', $empresaAtual->id)->where('status', 'em_aberto')->sum('valor'), 2);
         $contasReceberAberto = round((float) ContaReceber::where('empresa_id', $empresaAtual->id)->where('status', 'em_aberto')->sum('valor'), 2);
 
-        // Série dos últimos 14 dias (gráfico): um ponto por dia, valor e nº de vendas.
-        $inicio14 = $agora->copy()->subDays(13)->toDateString();
-        $vendas14dias = $this->vendasNoPeriodo(['data_inicio' => $inicio14, 'data_fim' => $hoje])->get(['data_venda', 'valor_total']);
-        $porDia = $vendas14dias->groupBy(fn (Venda $v) => $v->data_venda->copy()->setTimezone($fuso)->toDateString());
-        $serieVendas = collect(range(0, 13))->map(function ($i) use ($porDia, $agora) {
-            $dia = $agora->copy()->subDays(13 - $i)->toDateString();
+        // Série do período (gráfico): um ponto por dia, valor e nº de vendas.
+        $vendasPeriodoDias = (clone $vendasPeriodoQuery)->get(['data_venda', 'valor_total']);
+        $porDia = $vendasPeriodoDias->groupBy(fn (Venda $v) => $v->data_venda->copy()->setTimezone($fuso)->toDateString());
+        $totalDiasPeriodo = \Illuminate\Support\Carbon::parse($periodoInicio)->diffInDays(\Illuminate\Support\Carbon::parse($periodoFim));
+        $serieVendas = collect(range(0, $totalDiasPeriodo))->map(function ($i) use ($porDia, $periodoInicio) {
+            $dia = \Illuminate\Support\Carbon::parse($periodoInicio)->addDays($i)->toDateString();
             $doDia = $porDia->get($dia, collect());
 
             return ['data' => $dia, 'valor' => round((float) $doDia->sum('valor_total'), 2), 'vendas' => $doDia->count()];
         })->values();
 
-        // Vendas por canal no mês, para o gráfico de pizza.
-        $vendasPorCanal = (clone $vendasMesQuery)->selectRaw('canal, count(*) as qtd, sum(valor_total) as total')
+        // Vendas por canal no período, para o gráfico de pizza.
+        $vendasPorCanal = (clone $vendasPeriodoQuery)->selectRaw('canal, count(*) as qtd, sum(valor_total) as total')
             ->groupBy('canal')->get()->keyBy('canal');
 
-        // Top 5 produtos do mês (por quantidade vendida).
-        $topProdutos = $this->itensAgrupadosPorProduto(['data_inicio' => $inicioMes, 'data_fim' => $fimMes])
+        // Top 5 produtos do período (por quantidade vendida).
+        $topProdutos = $this->itensAgrupadosPorProduto(['data_inicio' => $periodoInicio, 'data_fim' => $periodoFim])
             ->sortByDesc('quantidade')->take(5)->values();
 
         // Ocupação da agenda nos próximos 7 dias, dia a dia.
@@ -163,21 +176,23 @@ class DashboardController extends Controller
 
         return response()->json([
             'vagas_hoje' => (int) $vagasHoje,
-            'vendas_mes' => $vendasMesValor,
-            'vendas_mes_qtd' => $vendasMesCount,
+            'periodo_inicio' => $periodoInicio,
+            'periodo_fim' => $periodoFim,
+            'vendas_periodo' => $vendasPeriodoValor,
+            'vendas_periodo_qtd' => $vendasPeriodoCount,
             'vendas_hoje' => $vendasHojeValor,
             'vendas_hoje_qtd' => $vendasHojeCount,
-            'ticket_medio_mes' => $ticketMedioMes,
+            'ticket_medio_periodo' => $ticketMedioPeriodo,
             'ocupacao_media' => $ocupacaoMedia,
-            'comissoes_a_pagar' => $comissoesMes,
+            'comissoes_a_pagar' => $comissoesPeriodo,
             'contas_pagar_aberto' => $contasPagarAberto,
             'contas_receber_aberto' => $contasReceberAberto,
-            'serie_vendas_14_dias' => $serieVendas,
+            'serie_vendas_periodo' => $serieVendas,
             'vendas_por_canal' => [
                 'pdv' => ['qtd' => (int) ($vendasPorCanal['pdv']->qtd ?? 0), 'total' => round((float) ($vendasPorCanal['pdv']->total ?? 0), 2)],
                 'site' => ['qtd' => (int) ($vendasPorCanal['site']->qtd ?? 0), 'total' => round((float) ($vendasPorCanal['site']->total ?? 0), 2)],
             ],
-            'top_produtos_mes' => $topProdutos,
+            'top_produtos_periodo' => $topProdutos,
             'ocupacao_proximos_7_dias' => $ocupacaoProximos7Dias,
             'proximas_visitas' => $proximasVisitas,
             'ultimas_vendas' => $ultimasVendas,

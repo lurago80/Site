@@ -215,10 +215,16 @@
         <div class="conteudo">
             <section id="secao-dashboard" class="secao ativa">
                 <h1>Dashboard</h1>
+                <div class="linha-form" style="align-items:flex-end;">
+                    <div><label>De</label><input type="date" id="dash-periodo-inicio"></div>
+                    <div><label>Até</label><input type="date" id="dash-periodo-fim"></div>
+                    <div><button class="acao" onclick="filtrarPeriodoDashboard()">Filtrar</button></div>
+                    <div><button class="secundario" onclick="limparPeriodoDashboard()">Mês atual</button></div>
+                </div>
                 <div class="cards">
                     <div class="stat"><div class="label">Vendas hoje</div><div class="valor" id="ind-vendas-hoje">-</div><div class="label" id="ind-vendas-hoje-qtd"></div></div>
-                    <div class="stat"><div class="label">Vendas do mês</div><div class="valor" id="ind-vendas-mes">-</div><div class="label" id="ind-vendas-mes-qtd"></div></div>
-                    <div class="stat"><div class="label">Ticket médio (mês)</div><div class="valor" id="ind-ticket-medio">-</div></div>
+                    <div class="stat"><div class="label" id="label-vendas-periodo">Vendas no período</div><div class="valor" id="ind-vendas-mes">-</div><div class="label" id="ind-vendas-mes-qtd"></div></div>
+                    <div class="stat"><div class="label">Ticket médio (período)</div><div class="valor" id="ind-ticket-medio">-</div></div>
                     <div class="stat"><div class="label">Vagas ocupadas hoje</div><div class="valor" id="ind-vagas-hoje">-</div></div>
                     <div class="stat"><div class="label">Ocupação média (agenda futura)</div><div class="valor" id="ind-ocupacao">-</div></div>
                     <div class="stat"><div class="label">Comissões do mês</div><div class="valor" id="ind-comissoes">-</div></div>
@@ -228,15 +234,15 @@
 
                 <div class="graficos">
                     <div class="card">
-                        <h2 style="font-size:14px; margin-top:0;">Vendas - últimos 14 dias</h2>
+                        <h2 style="font-size:14px; margin-top:0;" id="titulo-grafico-vendas-periodo">Vendas no período</h2>
                         <canvas id="grafico-vendas-14-dias"></canvas>
                     </div>
                     <div class="card">
-                        <h2 style="font-size:14px; margin-top:0;">Vendas por canal (mês)</h2>
+                        <h2 style="font-size:14px; margin-top:0;">Vendas por canal (período)</h2>
                         <canvas id="grafico-vendas-canal"></canvas>
                     </div>
                     <div class="card">
-                        <h2 style="font-size:14px; margin-top:0;">Top 5 produtos do mês</h2>
+                        <h2 style="font-size:14px; margin-top:0;">Top 5 produtos do período</h2>
                         <canvas id="grafico-top-produtos"></canvas>
                     </div>
                     <div class="card">
@@ -2353,16 +2359,50 @@
             graficosDashboard[id] = new Chart(canvas.getContext('2d'), config);
         }
 
+        function filtrarPeriodoDashboard() {
+            const inicio = document.getElementById('dash-periodo-inicio').value;
+            const fim = document.getElementById('dash-periodo-fim').value;
+
+            if (!inicio || !fim) {
+                alert('Informe as duas datas (de/até) para filtrar.');
+                return;
+            }
+            if (inicio > fim) {
+                alert('A data inicial não pode ser depois da data final.');
+                return;
+            }
+
+            carregarIndicadores();
+        }
+
+        function limparPeriodoDashboard() {
+            document.getElementById('dash-periodo-inicio').value = '';
+            document.getElementById('dash-periodo-fim').value = '';
+            carregarIndicadores();
+        }
+
         async function carregarIndicadores() {
-            const resp = await fetch(`${base}/indicadores`);
+            const periodoInicio = document.getElementById('dash-periodo-inicio').value;
+            const periodoFim = document.getElementById('dash-periodo-fim').value;
+            const query = (periodoInicio && periodoFim) ? `?data_inicio=${periodoInicio}&data_fim=${periodoFim}` : '';
+
+            const resp = await fetch(`${base}/indicadores${query}`);
             const dados = await resp.json();
             const brl = v => `R$ ${Number(v).toFixed(2).replace('.', ',')}`;
 
+            // Mantém os campos de data preenchidos com o período realmente usado
+            // (o padrão do servidor é o mês atual quando nada foi filtrado).
+            document.getElementById('dash-periodo-inicio').value = dados.periodo_inicio;
+            document.getElementById('dash-periodo-fim').value = dados.periodo_fim;
+            const periodoFormatado = `${new Date(dados.periodo_inicio + 'T00:00:00').toLocaleDateString('pt-BR')} a ${new Date(dados.periodo_fim + 'T00:00:00').toLocaleDateString('pt-BR')}`;
+            document.getElementById('label-vendas-periodo').textContent = `Vendas no período (${periodoFormatado})`;
+            document.getElementById('titulo-grafico-vendas-periodo').textContent = `Vendas no período (${periodoFormatado})`;
+
             document.getElementById('ind-vendas-hoje').textContent = brl(dados.vendas_hoje);
             document.getElementById('ind-vendas-hoje-qtd').textContent = `${dados.vendas_hoje_qtd} venda(s)`;
-            document.getElementById('ind-vendas-mes').textContent = brl(dados.vendas_mes);
-            document.getElementById('ind-vendas-mes-qtd').textContent = `${dados.vendas_mes_qtd} venda(s)`;
-            document.getElementById('ind-ticket-medio').textContent = brl(dados.ticket_medio_mes);
+            document.getElementById('ind-vendas-mes').textContent = brl(dados.vendas_periodo);
+            document.getElementById('ind-vendas-mes-qtd').textContent = `${dados.vendas_periodo_qtd} venda(s)`;
+            document.getElementById('ind-ticket-medio').textContent = brl(dados.ticket_medio_periodo);
             document.getElementById('ind-vagas-hoje').textContent = dados.vagas_hoje;
             document.getElementById('ind-ocupacao').textContent = `${dados.ocupacao_media}%`;
             document.getElementById('ind-comissoes').textContent = brl(dados.comissoes_a_pagar);
@@ -2392,8 +2432,8 @@
             renderizarGraficoDashboard('grafico-vendas-14-dias', {
                 type: 'bar',
                 data: {
-                    labels: dados.serie_vendas_14_dias.map(d => new Date(d.data + 'T00:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })),
-                    datasets: [{ label: 'Valor vendido', data: dados.serie_vendas_14_dias.map(d => d.valor), backgroundColor: corPrimaria, borderRadius: 4 }],
+                    labels: dados.serie_vendas_periodo.map(d => new Date(d.data + 'T00:00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })),
+                    datasets: [{ label: 'Valor vendido', data: dados.serie_vendas_periodo.map(d => d.valor), backgroundColor: corPrimaria, borderRadius: 4 }],
                 },
                 options: {
                     responsive: true, maintainAspectRatio: false,
@@ -2417,8 +2457,8 @@
             renderizarGraficoDashboard('grafico-top-produtos', {
                 type: 'bar',
                 data: {
-                    labels: dados.top_produtos_mes.map(p => p.produto),
-                    datasets: [{ label: 'Quantidade', data: dados.top_produtos_mes.map(p => p.quantidade), backgroundColor: corSucesso, borderRadius: 4 }],
+                    labels: dados.top_produtos_periodo.map(p => p.produto),
+                    datasets: [{ label: 'Quantidade', data: dados.top_produtos_periodo.map(p => p.quantidade), backgroundColor: corSucesso, borderRadius: 4 }],
                 },
                 options: {
                     indexAxis: 'y', responsive: true, maintainAspectRatio: false,
