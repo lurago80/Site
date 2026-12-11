@@ -1341,9 +1341,15 @@
                 <div class="card">
                     <h2 style="font-size:14px; margin-top:0;">Contas a pagar</h2>
                     <div class="linha-form">
-                        <div><label>Fornecedor</label><select id="cp-fornecedor" onchange="if(this.value){document.getElementById('cp-atendente').value='';document.getElementById('cp-vendedor').value='';}"><option value="">Nenhum</option></select></div>
-                        <div><label>Atendente</label><select id="cp-atendente" onchange="if(this.value){document.getElementById('cp-fornecedor').value='';document.getElementById('cp-vendedor').value='';}"><option value="">Nenhum</option></select></div>
-                        <div><label>Vendedor</label><select id="cp-vendedor" onchange="if(this.value){document.getElementById('cp-fornecedor').value='';document.getElementById('cp-atendente').value='';}"><option value="">Nenhum</option></select></div>
+                        <div><label>Beneficiário</label>
+                            <select id="cp-tipo-beneficiario" onchange="atualizarSelectBeneficiarioContaPagar()">
+                                <option value="nenhum">Nenhum (ex.: despesa geral)</option>
+                                <option value="atendente">Atendente</option>
+                                <option value="vendedor">Vendedor</option>
+                                <option value="fornecedor">Fornecedor</option>
+                            </select>
+                        </div>
+                        <div><label>&nbsp;</label><select id="cp-beneficiario-id" style="display:none;"></select></div>
                         <div style="flex:1 1 200px"><label>Histórico</label><input type="text" id="cp-historico" placeholder="Ex: Compra de insumos - NF 1234"></div>
                         <div><label>Valor (R$)</label><input type="text" inputmode="decimal" placeholder="0,00" id="cp-conta-valor" style="width:100px"></div>
                         <div><label>Vencimento</label><input type="date" id="cp-vencimento"></div>
@@ -5222,9 +5228,10 @@
             if (!c) return;
 
             contaPagarEditandoId = id;
-            document.getElementById('cp-fornecedor').value = c.fornecedor_id ?? '';
-            document.getElementById('cp-atendente').value = c.atendente_id ?? '';
-            document.getElementById('cp-vendedor').value = c.vendedor_id ?? '';
+            const tipo = c.atendente_id ? 'atendente' : (c.vendedor_id ? 'vendedor' : (c.fornecedor_id ? 'fornecedor' : 'nenhum'));
+            const beneficiarioId = c.atendente_id ?? c.vendedor_id ?? c.fornecedor_id ?? null;
+            document.getElementById('cp-tipo-beneficiario').value = tipo;
+            atualizarSelectBeneficiarioContaPagar(beneficiarioId);
             document.getElementById('cp-historico').value = c.historico ?? '';
             document.getElementById('cp-conta-valor').value = c.valor;
             document.getElementById('cp-vencimento').value = c.vencimento.substring(0, 10);
@@ -5238,9 +5245,8 @@
 
         function cancelarEdicaoContaPagar() {
             contaPagarEditandoId = null;
-            document.getElementById('cp-fornecedor').value = '';
-            document.getElementById('cp-atendente').value = '';
-            document.getElementById('cp-vendedor').value = '';
+            document.getElementById('cp-tipo-beneficiario').value = 'nenhum';
+            atualizarSelectBeneficiarioContaPagar();
             document.getElementById('cp-historico').value = '';
             document.getElementById('cp-conta-valor').value = '';
             document.getElementById('cp-vencimento').value = '';
@@ -5252,10 +5258,12 @@
         async function criarContaPagar() {
             const editandoId = contaPagarEditandoId;
             const repetir = !editandoId && document.getElementById('cp-repetir').checked;
+            const tipoBeneficiario = document.getElementById('cp-tipo-beneficiario').value;
+            const beneficiarioId = tipoBeneficiario !== 'nenhum' ? (document.getElementById('cp-beneficiario-id').value || null) : null;
             const dados = {
-                fornecedor_id: document.getElementById('cp-fornecedor').value || null,
-                atendente_id: document.getElementById('cp-atendente').value || null,
-                vendedor_id: document.getElementById('cp-vendedor').value || null,
+                fornecedor_id: tipoBeneficiario === 'fornecedor' ? beneficiarioId : null,
+                atendente_id: tipoBeneficiario === 'atendente' ? beneficiarioId : null,
+                vendedor_id: tipoBeneficiario === 'vendedor' ? beneficiarioId : null,
                 historico: document.getElementById('cp-historico').value || null,
                 valor: Number(document.getElementById('cp-conta-valor').value.replace(',', '.')),
                 vencimento: document.getElementById('cp-vencimento').value,
@@ -5388,14 +5396,12 @@
         }
 
         async function carregarSelectsFinanceiro() {
-            const [planos, bancosLista, fornecedoresLista, clientesLista, formasLista, atendentesLista, vendedoresLista] = await Promise.all([
+            const [planos, bancosLista, fornecedoresLista, clientesLista, formasLista] = await Promise.all([
                 fetch(`${base}/plano-contas`).then(r => r.json()),
                 fetch(`${base}/bancos`).then(r => r.json()),
                 fetch(`${base}/fornecedores`).then(r => r.json()),
                 fetch(`${base}/clientes`).then(r => r.json()),
                 fetch(`${base}/formas-pagamento`).then(r => r.json()),
-                fetch(`${base}/atendentes`).then(r => r.json()),
-                fetch(`${base}/vendedores`).then(r => r.json()),
             ]);
             fornecedoresParaBeneficiario = fornecedoresLista;
 
@@ -5407,12 +5413,6 @@
                 bancosLista.map(b => `<option value="${b.id}">${b.nome}</option>`).join('');
             document.getElementById('pg-banco').innerHTML = '<option value="">Nenhum</option>' +
                 bancosLista.map(b => `<option value="${b.id}">${b.nome}</option>`).join('');
-            document.getElementById('cp-fornecedor').innerHTML = '<option value="">Nenhum</option>' +
-                fornecedoresLista.map(f => `<option value="${f.id}">${f.razao_social}</option>`).join('');
-            document.getElementById('cp-atendente').innerHTML = '<option value="">Nenhum</option>' +
-                atendentesLista.map(a => `<option value="${a.id}">${esc(a.nome)}</option>`).join('');
-            document.getElementById('cp-vendedor').innerHTML = '<option value="">Nenhum</option>' +
-                vendedoresLista.map(v => `<option value="${v.id}">${esc(v.nome)}</option>`).join('');
             document.getElementById('cr-cliente').innerHTML = '<option value="">Nenhum</option>' +
                 clientesLista.map(c => `<option value="${c.id}">${esc(c.nome)}</option>`).join('');
             document.getElementById('pg-forma-pagamento').innerHTML = '<option value="">Não informada</option>' +
@@ -5426,6 +5426,27 @@
         let fornecedoresParaBeneficiario = [];
         let ultimoReciboPagamento = null;
         let pagamentosCache = [];
+
+        async function atualizarSelectBeneficiarioContaPagar(valorSelecionado) {
+            const tipo = document.getElementById('cp-tipo-beneficiario').value;
+            const sel = document.getElementById('cp-beneficiario-id');
+
+            if (tipo === 'nenhum') {
+                sel.style.display = 'none';
+                sel.innerHTML = '';
+                return;
+            }
+
+            sel.style.display = '';
+            if (tipo === 'fornecedor') {
+                sel.innerHTML = fornecedoresParaBeneficiario.map(f => `<option value="${f.id}">${esc(f.razao_social)}</option>`).join('') || '<option value="">Nenhum cadastrado</option>';
+            } else {
+                const resp = await fetch(`${base}/${tipo === 'atendente' ? 'atendentes' : 'vendedores'}`);
+                const lista = await resp.json();
+                sel.innerHTML = lista.map(p => `<option value="${p.id}">${esc(p.nome)}</option>`).join('') || '<option value="">Nenhum cadastrado</option>';
+            }
+            if (valorSelecionado) sel.value = valorSelecionado;
+        }
 
         async function atualizarSelectBeneficiario() {
             const tipo = document.getElementById('pg-tipo-beneficiario').value;
