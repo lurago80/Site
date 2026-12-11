@@ -2,12 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Models\Atendente;
 use App\Models\Banco;
 use App\Models\Caixa;
 use App\Models\Cliente;
 use App\Models\ContaPagar;
 use App\Models\ContaReceber;
 use App\Models\Empresa;
+use App\Models\FormaPagamento;
 use App\Models\Fornecedor;
 use App\Models\GravaBanco;
 use App\Models\Grupo;
@@ -15,6 +17,7 @@ use App\Models\Plano;
 use App\Models\PlanoContas;
 use App\Models\Produto;
 use App\Models\User;
+use App\Models\Vendedor;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Concerns\InteractsWithTenantContext;
 use Tests\TestCase;
@@ -275,12 +278,188 @@ class FinanceiroExpandidoTest extends TestCase
         $this->assertSame('atrasado', $conta->fresh()->status);
     }
 
+    public function test_criar_conta_a_pagar_sem_repetir_lanca_uma_unica_conta(): void
+    {
+        $resposta = $this->actingAs($this->admin)->postJson("/dashboard/{$this->empresa->slug}/contas-pagar", [
+            'historico' => 'Aluguel', 'valor' => 1000, 'vencimento' => '2026-12-10',
+        ])->assertCreated();
+
+        $this->assertSame(1, ContaPagar::count());
+        $resposta->assertJsonPath('historico', 'Aluguel');
+        $resposta->assertJsonPath('vencimento', '2026-12-10T00:00:00.000000Z');
+    }
+
+    /** Conta anual lançada de uma vez em 12 parcelas mensais, vencimento incrementando mês a mês. */
+    public function test_criar_conta_a_pagar_repetida_lanca_todas_as_parcelas_mensais(): void
+    {
+        $resposta = $this->actingAs($this->admin)->postJson("/dashboard/{$this->empresa->slug}/contas-pagar", [
+            'historico' => 'Seguro anual', 'valor' => 120, 'vencimento' => '2026-01-10',
+            'repetir_quantidade' => 12, 'repetir_intervalo' => 'mensal',
+        ])->assertCreated();
+
+        $this->assertSame(12, ContaPagar::count());
+        $resposta->assertJsonCount(12);
+        $resposta->assertJsonPath('0.vencimento', '2026-01-10T00:00:00.000000Z');
+        $resposta->assertJsonPath('0.historico', 'Seguro anual (parcela 1/12)');
+        $resposta->assertJsonPath('1.vencimento', '2026-02-10T00:00:00.000000Z');
+        $resposta->assertJsonPath('11.vencimento', '2026-12-10T00:00:00.000000Z');
+        $resposta->assertJsonPath('11.historico', 'Seguro anual (parcela 12/12)');
+
+        foreach (ContaPagar::all() as $conta) {
+            $this->assertEquals(120.0, (float) $conta->valor);
+            $this->assertSame('em_aberto', $conta->status);
+        }
+    }
+
+    /** Vencimento dia 31 não deve "estourar" pro mês seguinte ao repetir mensalmente (NoOverflow). */
+    public function test_criar_conta_a_pagar_repetida_no_dia_31_nao_pula_mes_em_fevereiro(): void
+    {
+        $resposta = $this->actingAs($this->admin)->postJson("/dashboard/{$this->empresa->slug}/contas-pagar", [
+            'valor' => 50, 'vencimento' => '2026-01-31',
+            'repetir_quantidade' => 3, 'repetir_intervalo' => 'mensal',
+        ])->assertCreated();
+
+        $resposta->assertJsonPath('0.vencimento', '2026-01-31T00:00:00.000000Z');
+        $resposta->assertJsonPath('1.vencimento', '2026-02-28T00:00:00.000000Z'); // fevereiro não tem 31, cai no último dia
+        $resposta->assertJsonPath('2.vencimento', '2026-03-31T00:00:00.000000Z');
+    }
+
+    /** Conta a pagar pode ser lançada para um atendente, não só para um fornecedor. */
+    public function test_criar_conta_a_pagar_para_atendente(): void
+    {
+        $atendente = Atendente::create(['empresa_id' => $this->empresa->id, 'nome' => 'João Atendente']);
+
+        $resposta = $this->actingAs($this->admin)->postJson("/dashboard/{$this->empresa->slug}/contas-pagar", [
+            'atendente_id' => $atendente->id, 'historico' => 'Adiantamento', 'valor' => 100, 'vencimento' => '2026-12-10',
+        ])->assertCreated();
+
+        $resposta->assertJsonPath('atendente_id', $atendente->id);
+        $this->assertSame($atendente->id, ContaPagar::first()->atendente_id);
+    }
+
+    /** Conta a pagar pode ser lançada para um vendedor (ex.: comissão). */
+    public function test_criar_conta_a_pagar_para_vendedor(): void
+    {
+        $vendedor = Vendedor::create(['empresa_id' => $this->empresa->id, 'nome' => 'Maria Vendedora']);
+
+        $resposta = $this->actingAs($this->admin)->postJson("/dashboard/{$this->empresa->slug}/contas-pagar", [
+            'vendedor_id' => $vendedor->id, 'historico' => 'Comissão', 'valor' => 250, 'vencimento' => '2026-12-10',
+        ])->assertCreated();
+
+        $resposta->assertJsonPath('vendedor_id', $vendedor->id);
+    }
+
+    /** Não pode informar mais de um beneficiário (fornecedor, atendente, vendedor) na mesma conta. */
+    public function test_criar_conta_a_pagar_rejeita_mais_de_um_beneficiario(): void
+    {
+        $fornecedor = Fornecedor::create(['empresa_id' => $this->empresa->id, 'razao_social' => 'Fornecedor Teste']);
+        $atendente = Atendente::create(['empresa_id' => $this->empresa->id, 'nome' => 'João Atendente']);
+
+        $this->actingAs($this->admin)->postJson("/dashboard/{$this->empresa->slug}/contas-pagar", [
+            'fornecedor_id' => $fornecedor->id, 'atendente_id' => $atendente->id,
+            'historico' => 'Erro', 'valor' => 100, 'vencimento' => '2026-12-10',
+        ])->assertStatus(422);
+    }
+
+    /** Conta a receber repetida anualmente (ex.: contrato de 3 anos). */
+    public function test_criar_conta_a_receber_repetida_anualmente(): void
+    {
+        $cliente = Cliente::create(['empresa_id' => $this->empresa->id, 'nome' => 'Cliente Teste', 'consentimento_lgpd' => true]);
+
+        $resposta = $this->actingAs($this->admin)->postJson("/dashboard/{$this->empresa->slug}/contas-receber", [
+            'cliente_id' => $cliente->id, 'historico' => 'Contrato', 'valor' => 500, 'vencimento' => '2026-03-01',
+            'repetir_quantidade' => 3, 'repetir_intervalo' => 'anual',
+        ])->assertCreated();
+
+        $this->assertSame(3, ContaReceber::count());
+        $resposta->assertJsonPath('0.vencimento', '2026-03-01T00:00:00.000000Z');
+        $resposta->assertJsonPath('1.vencimento', '2027-03-01T00:00:00.000000Z');
+        $resposta->assertJsonPath('2.vencimento', '2028-03-01T00:00:00.000000Z');
+    }
+
+    public function test_edita_conta_a_pagar_em_aberto(): void
+    {
+        $fornecedor = Fornecedor::create(['empresa_id' => $this->empresa->id, 'razao_social' => 'Fornecedor Teste']);
+        $conta = ContaPagar::create([
+            'empresa_id' => $this->empresa->id, 'fornecedor_id' => $fornecedor->id, 'historico' => 'Original',
+            'valor' => 0, 'vencimento' => '2026-12-20', 'status' => 'em_aberto',
+        ]);
+
+        $resposta = $this->actingAs($this->admin)->putJson("/dashboard/{$this->empresa->slug}/contas-pagar/{$conta->id}", [
+            'fornecedor_id' => $fornecedor->id, 'historico' => 'Corrigida', 'valor' => 250, 'vencimento' => '2027-01-20',
+        ])->assertOk();
+
+        $resposta->assertJsonPath('historico', 'Corrigida');
+        $resposta->assertJsonPath('valor', '250.00');
+        $this->assertEquals('2027-01-20', $conta->fresh()->vencimento->toDateString());
+    }
+
+    public function test_nao_permite_editar_conta_a_pagar_ja_paga(): void
+    {
+        $conta = ContaPagar::create([
+            'empresa_id' => $this->empresa->id, 'valor' => 100, 'vencimento' => now(), 'status' => 'pago',
+        ]);
+
+        $resposta = $this->actingAs($this->admin)->putJson("/dashboard/{$this->empresa->slug}/contas-pagar/{$conta->id}", [
+            'valor' => 50, 'vencimento' => now()->toDateString(),
+        ]);
+
+        $resposta->assertStatus(422);
+    }
+
+    public function test_nao_permite_editar_conta_a_pagar_para_valor_menor_que_o_ja_pago(): void
+    {
+        $banco = Banco::create(['empresa_id' => $this->empresa->id, 'nome' => 'Banco Teste', 'tipo_conta' => 'corrente', 'saldo_inicial' => 0, 'ativo' => true]);
+        $conta = ContaPagar::create([
+            'empresa_id' => $this->empresa->id, 'valor' => 100, 'vencimento' => now(), 'status' => 'em_aberto',
+        ]);
+        $this->actingAs($this->admin)->putJson("/dashboard/{$this->empresa->slug}/contas-pagar/{$conta->id}/pagar", [
+            'banco_id' => $banco->id, 'valor' => 60,
+        ])->assertOk();
+
+        $resposta = $this->actingAs($this->admin)->putJson("/dashboard/{$this->empresa->slug}/contas-pagar/{$conta->id}", [
+            'valor' => 50, 'vencimento' => now()->toDateString(),
+        ]);
+
+        $resposta->assertStatus(422);
+    }
+
+    public function test_edita_conta_a_receber_em_aberto(): void
+    {
+        $cliente = Cliente::create(['empresa_id' => $this->empresa->id, 'nome' => 'Cliente Teste', 'consentimento_lgpd' => true]);
+        $conta = ContaReceber::create([
+            'empresa_id' => $this->empresa->id, 'cliente_id' => $cliente->id, 'historico' => 'Original',
+            'valor' => 0, 'vencimento' => '2026-12-20', 'status' => 'em_aberto',
+        ]);
+
+        $resposta = $this->actingAs($this->admin)->putJson("/dashboard/{$this->empresa->slug}/contas-receber/{$conta->id}", [
+            'cliente_id' => $cliente->id, 'historico' => 'Corrigida', 'valor' => 300, 'vencimento' => '2027-01-20',
+        ])->assertOk();
+
+        $resposta->assertJsonPath('historico', 'Corrigida');
+        $resposta->assertJsonPath('valor', '300.00');
+    }
+
+    public function test_nao_permite_editar_conta_a_receber_ja_recebida(): void
+    {
+        $conta = ContaReceber::create([
+            'empresa_id' => $this->empresa->id, 'valor' => 100, 'vencimento' => now(), 'status' => 'pago',
+        ]);
+
+        $resposta = $this->actingAs($this->admin)->putJson("/dashboard/{$this->empresa->slug}/contas-receber/{$conta->id}", [
+            'valor' => 50, 'vencimento' => now()->toDateString(),
+        ]);
+
+        $resposta->assertStatus(422);
+    }
+
     public function test_marcar_conta_a_receber_paga_com_banco_lanca_movimento_de_credito(): void
     {
         $banco = Banco::create([
             'empresa_id' => $this->empresa->id, 'nome' => 'Banco Teste', 'tipo_conta' => 'corrente',
             'saldo_inicial' => 0, 'ativo' => true,
         ]);
+        $forma = FormaPagamento::create(['empresa_id' => $this->empresa->id, 'descricao' => 'Pix', 'tipo' => 'pix', 'ativo' => true]);
         $cliente = Cliente::create(['empresa_id' => $this->empresa->id, 'nome' => 'Cliente Teste', 'consentimento_lgpd' => true]);
         $conta = ContaReceber::create([
             'empresa_id' => $this->empresa->id, 'cliente_id' => $cliente->id,
@@ -288,7 +467,7 @@ class FinanceiroExpandidoTest extends TestCase
         ]);
 
         $response = $this->actingAs($this->admin)
-            ->putJson("/dashboard/{$this->empresa->slug}/contas-receber/{$conta->id}/pagar", ['banco_id' => $banco->id]);
+            ->putJson("/dashboard/{$this->empresa->slug}/contas-receber/{$conta->id}/pagar", ['banco_id' => $banco->id, 'forma_pagamento_id' => $forma->id]);
 
         $response->assertOk()->assertJsonPath('status', 'pago');
         $this->assertSame(1, GravaBanco::where('banco_id', $banco->id)->where('tipo', 'credito')->count());
@@ -297,6 +476,7 @@ class FinanceiroExpandidoTest extends TestCase
 
     public function test_receber_sem_informar_banco_usa_o_caixa_geral_da_empresa(): void
     {
+        $forma = FormaPagamento::create(['empresa_id' => $this->empresa->id, 'descricao' => 'Dinheiro', 'tipo' => 'dinheiro', 'ativo' => true]);
         $cliente = Cliente::create(['empresa_id' => $this->empresa->id, 'nome' => 'Cliente Teste', 'consentimento_lgpd' => true]);
         $conta = ContaReceber::create([
             'empresa_id' => $this->empresa->id, 'cliente_id' => $cliente->id,
@@ -304,7 +484,7 @@ class FinanceiroExpandidoTest extends TestCase
         ]);
 
         $response = $this->actingAs($this->admin)
-            ->putJson("/dashboard/{$this->empresa->slug}/contas-receber/{$conta->id}/pagar", []);
+            ->putJson("/dashboard/{$this->empresa->slug}/contas-receber/{$conta->id}/pagar", ['forma_pagamento_id' => $forma->id]);
 
         $response->assertOk()->assertJsonPath('status', 'pago');
 
@@ -315,6 +495,7 @@ class FinanceiroExpandidoTest extends TestCase
 
     public function test_recebimento_parcial_mantem_conta_parcial_ate_quitar(): void
     {
+        $forma = FormaPagamento::create(['empresa_id' => $this->empresa->id, 'descricao' => 'Dinheiro', 'tipo' => 'dinheiro', 'ativo' => true]);
         $cliente = Cliente::create(['empresa_id' => $this->empresa->id, 'nome' => 'Cliente Teste', 'consentimento_lgpd' => true]);
         $conta = ContaReceber::create([
             'empresa_id' => $this->empresa->id, 'cliente_id' => $cliente->id,
@@ -322,12 +503,12 @@ class FinanceiroExpandidoTest extends TestCase
         ]);
 
         $primeira = $this->actingAs($this->admin)
-            ->putJson("/dashboard/{$this->empresa->slug}/contas-receber/{$conta->id}/pagar", ['valor' => 100]);
+            ->putJson("/dashboard/{$this->empresa->slug}/contas-receber/{$conta->id}/pagar", ['valor' => 100, 'forma_pagamento_id' => $forma->id]);
         $primeira->assertOk()->assertJsonPath('status', 'parcial');
         $this->assertNull($conta->fresh()->recebido_em);
 
         $segunda = $this->actingAs($this->admin)
-            ->putJson("/dashboard/{$this->empresa->slug}/contas-receber/{$conta->id}/pagar", ['valor' => 200]);
+            ->putJson("/dashboard/{$this->empresa->slug}/contas-receber/{$conta->id}/pagar", ['valor' => 200, 'forma_pagamento_id' => $forma->id]);
         $segunda->assertOk()->assertJsonPath('status', 'pago');
         $this->assertNotNull($conta->fresh()->recebido_em);
     }
@@ -338,6 +519,7 @@ class FinanceiroExpandidoTest extends TestCase
             'empresa_id' => $this->empresa->id, 'nome' => 'Banco Teste', 'tipo_conta' => 'corrente',
             'saldo_inicial' => 0, 'ativo' => true,
         ]);
+        $forma = FormaPagamento::create(['empresa_id' => $this->empresa->id, 'descricao' => 'Pix', 'tipo' => 'pix', 'ativo' => true]);
         $cliente = Cliente::create(['empresa_id' => $this->empresa->id, 'nome' => 'Cliente Teste', 'consentimento_lgpd' => true]);
         $conta = ContaReceber::create([
             'empresa_id' => $this->empresa->id, 'cliente_id' => $cliente->id,
@@ -345,11 +527,11 @@ class FinanceiroExpandidoTest extends TestCase
         ]);
 
         $this->actingAs($this->admin)
-            ->putJson("/dashboard/{$this->empresa->slug}/contas-receber/{$conta->id}/pagar", ['banco_id' => $banco->id])
+            ->putJson("/dashboard/{$this->empresa->slug}/contas-receber/{$conta->id}/pagar", ['banco_id' => $banco->id, 'forma_pagamento_id' => $forma->id])
             ->assertOk();
 
         $response = $this->actingAs($this->admin)
-            ->putJson("/dashboard/{$this->empresa->slug}/contas-receber/{$conta->id}/pagar", ['banco_id' => $banco->id]);
+            ->putJson("/dashboard/{$this->empresa->slug}/contas-receber/{$conta->id}/pagar", ['banco_id' => $banco->id, 'forma_pagamento_id' => $forma->id]);
 
         $response->assertStatus(422);
         $this->assertSame(1, GravaBanco::where('banco_id', $banco->id)->where('tipo', 'credito')->count());
@@ -361,6 +543,7 @@ class FinanceiroExpandidoTest extends TestCase
             'empresa_id' => $this->empresa->id, 'nome' => 'Banco Teste', 'tipo_conta' => 'corrente',
             'saldo_inicial' => 0, 'ativo' => true,
         ]);
+        $forma = FormaPagamento::create(['empresa_id' => $this->empresa->id, 'descricao' => 'Pix', 'tipo' => 'pix', 'ativo' => true]);
         $cliente = Cliente::create(['empresa_id' => $this->empresa->id, 'nome' => 'Cliente Teste', 'consentimento_lgpd' => true]);
         $conta = ContaReceber::create([
             'empresa_id' => $this->empresa->id, 'cliente_id' => $cliente->id,
@@ -368,7 +551,7 @@ class FinanceiroExpandidoTest extends TestCase
         ]);
 
         $this->actingAs($this->admin)
-            ->putJson("/dashboard/{$this->empresa->slug}/contas-receber/{$conta->id}/pagar", ['banco_id' => $banco->id])
+            ->putJson("/dashboard/{$this->empresa->slug}/contas-receber/{$conta->id}/pagar", ['banco_id' => $banco->id, 'forma_pagamento_id' => $forma->id])
             ->assertOk();
 
         $response = $this->actingAs($this->admin)
@@ -489,6 +672,48 @@ class FinanceiroExpandidoTest extends TestCase
         $response = $this->actingAs($this->caixa)->getJson("/pdv/{$this->empresa->slug}/caixa-extrato");
 
         $response->assertOk()->assertJsonCount(2);
+    }
+
+    /**
+     * Abertura/fechamento de caixa transfere automaticamente entre as contas de
+     * controle do dinheiro físico (003.005 Fundo de Caixa Diário / 003.006 Caixa
+     * Físico Controle), quando ambas existem no plano de contas da empresa.
+     */
+    public function test_fechamento_e_abertura_de_caixa_transferem_entre_fundo_e_caixa_fisico_controle(): void
+    {
+        $fundo = \App\Models\PlanoContas::create([
+            'empresa_id' => $this->empresa->id, 'codigo' => '003.005', 'nome' => 'FUNDO DE CAIXA DIARIO', 'tipo' => 'resultado',
+        ]);
+        $caixaFisico = \App\Models\PlanoContas::create([
+            'empresa_id' => $this->empresa->id, 'codigo' => '003.006', 'nome' => 'CAIXA FISICO CONTROLE', 'tipo' => 'resultado',
+        ]);
+
+        $this->actingAs($this->caixa)->postJson("/pdv/{$this->empresa->slug}/caixa-abrir", ['valor' => 100])->assertCreated();
+
+        // Abertura: sai do Fundo (003.005), entra no Caixa Físico Controle (003.006).
+        $this->assertEquals(-100.0, (float) \App\Models\LancamentoPlanoConta::where('plano_conta_id', $fundo->id)->sum('valor'));
+        $this->assertEquals(100.0, (float) \App\Models\LancamentoPlanoConta::where('plano_conta_id', $caixaFisico->id)->sum('valor'));
+        $this->assertSame(1, \App\Models\TransferenciaPlanoContas::count());
+
+        $this->actingAs($this->caixa)->postJson("/pdv/{$this->empresa->slug}/caixa-fechar", [
+            'valor' => 130, 'observacao' => 'Sobra de dinheiro contada no fechamento (teste)',
+        ])->assertCreated();
+
+        // Fechamento: sai do Caixa Físico Controle (003.006), entra no Fundo (003.005).
+        // Saldo final: Fundo = -100 + 130 = 30; Caixa Físico = 100 - 130 = -30.
+        $this->assertEquals(30.0, (float) \App\Models\LancamentoPlanoConta::where('plano_conta_id', $fundo->id)->sum('valor'));
+        $this->assertEquals(-30.0, (float) \App\Models\LancamentoPlanoConta::where('plano_conta_id', $caixaFisico->id)->sum('valor'));
+        $this->assertSame(2, \App\Models\TransferenciaPlanoContas::count());
+    }
+
+    /** Sem as contas 003.005/003.006 cadastradas, abrir/fechar caixa continua funcionando normalmente (sem lançar nada). */
+    public function test_abertura_e_fechamento_de_caixa_funcionam_sem_as_contas_de_controle_cadastradas(): void
+    {
+        $this->actingAs($this->caixa)->postJson("/pdv/{$this->empresa->slug}/caixa-abrir", ['valor' => 100])->assertCreated();
+        $this->actingAs($this->caixa)->postJson("/pdv/{$this->empresa->slug}/caixa-fechar", ['valor' => 100])->assertCreated();
+
+        $this->assertSame(0, \App\Models\TransferenciaPlanoContas::count());
+        $this->assertSame(0, \App\Models\LancamentoPlanoConta::count());
     }
 
     public function test_isolamento_multi_tenant_do_caixa(): void

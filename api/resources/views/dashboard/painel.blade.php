@@ -44,10 +44,14 @@
 
         .sidebar .grupo-label {
             display: flex; align-items: center; gap: 8px;
-            padding: 16px 16px 6px; font-size: 10.5px; font-weight: 700;
+            padding: 14px 16px; font-size: 10.5px; font-weight: 700;
             text-transform: uppercase; letter-spacing: .06em; color: rgba(255,255,255,.4);
         }
         .sidebar .grupo-label svg { width: 13px; height: 13px; flex-shrink: 0; opacity: .8; }
+        .sidebar .grupo-label.clicavel { cursor: pointer; user-select: none; transition: color .15s; }
+        .sidebar .grupo-label.clicavel:hover { color: rgba(255,255,255,.7); }
+        .sidebar .grupo-label .seta-grupo { margin-left: auto; transition: transform .15s; }
+        .sidebar .grupo-label.clicavel.aberto .seta-grupo { transform: rotate(180deg); }
         .sidebar button { display: flex; align-items: center; gap: 10px; border-left: 3px solid transparent; }
         .sidebar button svg { width: 15px; height: 15px; flex-shrink: 0; opacity: .75; }
         .sidebar button.ativo { border-left-color: #fff; font-weight: 600; }
@@ -132,15 +136,17 @@
                     Abrir frente de caixa ↗
                 </a>
 
-                <div class="grupo-label">
+                <div class="grupo-label clicavel" data-grupo="loja" onclick="toggleGrupoMenu(this)">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
                     Loja Virtual
+                    <svg class="seta-grupo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
                 </div>
                 <button onclick="mostrarSecao('pedidos-loja', this)">Pedidos da Loja</button>
 
-                <div class="grupo-label">
+                <div class="grupo-label clicavel" data-grupo="cadastros" onclick="toggleGrupoMenu(this)">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"></path></svg>
                     Cadastros
+                    <svg class="seta-grupo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
                 </div>
                 <button onclick="mostrarSecao('agenda', this)">Agenda de Visitas</button>
                 <button onclick="mostrarSecao('produtos', this)">Produtos</button>
@@ -150,15 +156,17 @@
                 <button onclick="mostrarSecao('vendedores', this)">Vendedores</button>
                 <button onclick="mostrarSecao('atendentes', this)">Atendentes</button>
 
-                <div class="grupo-label">
+                <div class="grupo-label clicavel" data-grupo="compras" onclick="toggleGrupoMenu(this)">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
                     Compras
+                    <svg class="seta-grupo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
                 </div>
                 <button onclick="mostrarSecao('compras', this)">Entrada de Notas</button>
 
-                <div class="grupo-label">
+                <div class="grupo-label clicavel" data-grupo="vendas-descontos" onclick="toggleGrupoMenu(this)">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><circle cx="7" cy="7" r="1.5"></circle></svg>
                     Vendas &amp; Descontos
+                    <svg class="seta-grupo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
                 </div>
                 <button onclick="mostrarSecao('indicacoes', this)">Indicações</button>
                 <button onclick="mostrarSecao('cupons', this)">Cupons de Desconto</button>
@@ -166,9 +174,10 @@
                 <button onclick="mostrarSecao('relatorio-descontos', this)">Relatório de Descontos</button>
                 <button onclick="mostrarSecao('relatorio-cancelamentos', this)">Relatório de Cancelamentos</button>
 
-                <div class="grupo-label">
+                <div class="grupo-label clicavel" data-grupo="relatorios" onclick="toggleGrupoMenu(this)">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
                     Relatórios
+                    <svg class="seta-grupo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
                 </div>
                 <button onclick="mostrarSecao('relatorios-vendas', this)">Vendas / Produtos / ABC</button>
                 <button onclick="mostrarSecao('relatorio-visitas', this)">Relatório de Visitas</button>
@@ -177,26 +186,31 @@
                 <button onclick="mostrarSecao('relatorio-produtos-kits-abertos', this)">Produtos (com kits abertos)</button>
                 <button onclick="mostrarSecao('relatorio-produtos-vendidos', this)">Produtos vendidos (conferência)</button>
 
-                <div class="grupo-label">
+                <div class="grupo-label clicavel" data-grupo="financeiro" onclick="toggleGrupoMenu(this)">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
                     Financeiro
+                    <svg class="seta-grupo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
                 </div>
                 <button onclick="mostrarSecao('financeiro', this)">Contas a Pagar/Receber</button>
                 <button onclick="mostrarSecao('plano-contas', this)">Plano de Contas</button>
+                <button onclick="mostrarSecao('fechamento-mensal', this)">Fechamento Mensal</button>
+                <button onclick="mostrarSecao('transferencia-plano-contas', this)">Transferência entre Contas</button>
                 <button onclick="mostrarSecao('bancos', this)">Bancos</button>
                 <button onclick="mostrarSecao('caixa-consulta', this)">Caixa (consulta)</button>
 
-                <div class="grupo-label">
+                <div class="grupo-label clicavel" data-grupo="fiscal" onclick="toggleGrupoMenu(this)">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line></svg>
                     Fiscal
+                    <svg class="seta-grupo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
                 </div>
                 <button onclick="mostrarSecao('nfe', this)">Emitir NF-e</button>
                 <button onclick="mostrarSecao('fiscal', this)">Emissão e Relatórios</button>
                 <button onclick="mostrarSecao('config-fiscal', this)">Config. Fiscal</button>
 
-                <div class="grupo-label">
+                <div class="grupo-label clicavel" data-grupo="configuracoes" onclick="toggleGrupoMenu(this)">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
                     Configurações
+                    <svg class="seta-grupo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
                 </div>
                 <button onclick="mostrarSecao('parametros', this)">Parâmetros</button>
                 <button onclick="mostrarSecao('usuarios', this)">Usuários</button>
@@ -643,6 +657,9 @@
                     </div>
 
                     <h2>Produtos cadastrados</h2>
+                    <div class="linha-form" style="margin-bottom:8px;">
+                        <div><button class="secundario" onclick="exportarRelatorioProdutosExcel()">Exportar Excel (código, custo e venda)</button></div>
+                    </div>
                     <table>
                         <thead><tr><th>Código</th><th>Nome</th><th>Categoria</th><th>Tipo</th><th>Preço</th><th>Estoque</th><th>Fornecedor</th><th>NCM</th><th>CFOP</th><th>Ativo</th><th class="acoes-linha">Ações</th></tr></thead>
                         <tbody id="tbody-produtos"></tbody>
@@ -934,6 +951,7 @@
                         existente ou cadastrados como novo produto antes de confirmar a entrada.
                     </p>
                     <div class="linha-form" id="compra-conf-campos-pendente">
+                        <div style="min-width:200px"><label>Fornecedor</label><select id="compra-conf-fornecedor"></select></div>
                         <div><label>Nº nota</label><input type="text" id="compra-conf-numero" style="width:100px"></div>
                         <div><label>Série</label><input type="text" id="compra-conf-serie" style="width:70px"></div>
                         <div><label>Data emissão</label><input type="date" id="compra-conf-data-emissao"></div>
@@ -946,11 +964,12 @@
                         <div><label>&nbsp;</label><button type="button" class="secundario" onclick="salvarDadosCompra()">Salvar alterações</button></div>
                     </div>
                     <table id="compra-conf-tabela-itens">
-                        <thead><tr><th>Descrição (XML)</th><th>Qtd.</th><th>Valor unit.</th><th>Produto</th><th></th></tr></thead>
+                        <thead><tr><th>Descrição (XML)</th><th>Qtd.</th><th>Valor unit.</th><th>Produto</th><th class="acoes-linha">Ações</th></tr></thead>
                         <tbody id="tbody-compra-conferencia"></tbody>
                     </table>
                     <div class="form-acoes">
                         <button class="acao" id="compra-conf-btn-confirmar" onclick="confirmarCompra()">Confirmar entrada</button>
+                        <button class="secundario" onclick="cancelarCompra(compraConferenciaAtual.id)">Cancelar nota</button>
                         <button class="secundario" onclick="document.getElementById('compra-conferencia-card').style.display='none';">Fechar</button>
                     </div>
                     <p class="msg" id="msg-compra-conferencia"></p>
@@ -1322,15 +1341,25 @@
                 <div class="card">
                     <h2 style="font-size:14px; margin-top:0;">Contas a pagar</h2>
                     <div class="linha-form">
-                        <div><label>Fornecedor</label><select id="cp-fornecedor"><option value="">Nenhum</option></select></div>
-                        <div style="flex:1"><label>Histórico</label><input type="text" id="cp-historico" placeholder="Ex: Compra de insumos - NF 1234"></div>
-                        <div><label>Valor (R$)</label><input type="number" step="0.01" id="cp-valor" style="width:100px"></div>
+                        <div><label>Fornecedor</label><select id="cp-fornecedor" onchange="if(this.value){document.getElementById('cp-atendente').value='';document.getElementById('cp-vendedor').value='';}"><option value="">Nenhum</option></select></div>
+                        <div><label>Atendente</label><select id="cp-atendente" onchange="if(this.value){document.getElementById('cp-fornecedor').value='';document.getElementById('cp-vendedor').value='';}"><option value="">Nenhum</option></select></div>
+                        <div><label>Vendedor</label><select id="cp-vendedor" onchange="if(this.value){document.getElementById('cp-fornecedor').value='';document.getElementById('cp-atendente').value='';}"><option value="">Nenhum</option></select></div>
+                        <div style="flex:1 1 200px"><label>Histórico</label><input type="text" id="cp-historico" placeholder="Ex: Compra de insumos - NF 1234"></div>
+                        <div><label>Valor (R$)</label><input type="text" inputmode="decimal" placeholder="0,00" id="cp-conta-valor" style="width:100px"></div>
                         <div><label>Vencimento</label><input type="date" id="cp-vencimento"></div>
                         <div><label>Categoria (plano de contas)</label><select id="cp-plano-conta"><option value="">Sem categoria</option></select></div>
-                        <div><button class="acao" onclick="criarContaPagar()">Lançar</button></div>
+                        <div><button class="acao" id="cp-botao-lancar" onclick="criarContaPagar()">Lançar</button></div>
+                        <div><button class="secundario" id="cp-botao-cancelar-edicao" onclick="cancelarEdicaoContaPagar()" hidden>Cancelar edição</button></div>
+                    </div>
+                    <div class="linha-form" style="align-items:center;">
+                        <div><label><input type="checkbox" id="cp-repetir" onchange="document.getElementById('cp-repetir-opcoes').hidden = !this.checked"> Repetir esta conta (ex.: conta anual em várias parcelas)</label></div>
+                        <div id="cp-repetir-opcoes" hidden style="display:flex; gap:12px;">
+                            <div><label>Quantidade</label><input type="number" id="cp-repetir-quantidade" min="2" max="60" value="12" style="width:70px"></div>
+                            <div><label>Intervalo</label><select id="cp-repetir-intervalo"><option value="mensal">Mensal</option><option value="anual">Anual</option></select></div>
+                        </div>
                     </div>
                     <table>
-                        <thead><tr><th>Fornecedor</th><th>Histórico</th><th>Valor</th><th>Restante</th><th>Vencimento</th><th>Categoria</th><th>Status</th><th></th></tr></thead>
+                        <thead><tr><th>Beneficiário</th><th>Histórico</th><th>Valor</th><th>Restante</th><th>Vencimento</th><th>Categoria</th><th>Status</th><th></th></tr></thead>
                         <tbody id="tbody-contas-pagar"></tbody>
                     </table>
                     <p class="msg" id="msg-contas-pagar"></p>
@@ -1339,11 +1368,19 @@
                     <h2 style="font-size:14px; margin-top:0;">Contas a receber</h2>
                     <div class="linha-form">
                         <div><label>Cliente</label><select id="cr-cliente"><option value="">Nenhum</option></select></div>
-                        <div style="flex:1"><label>Histórico</label><input type="text" id="cr-historico" placeholder="Ex: Venda avulsa - pedido 5678"></div>
-                        <div><label>Valor (R$)</label><input type="number" step="0.01" id="cr-valor" style="width:100px"></div>
+                        <div style="flex:1 1 200px"><label>Histórico</label><input type="text" id="cr-historico" placeholder="Ex: Venda avulsa - pedido 5678"></div>
+                        <div><label>Valor (R$)</label><input type="text" inputmode="decimal" placeholder="0,00" id="cr-valor" style="width:100px"></div>
                         <div><label>Vencimento</label><input type="date" id="cr-vencimento"></div>
                         <div><label>Categoria (plano de contas)</label><select id="cr-plano-conta"><option value="">Sem categoria</option></select></div>
-                        <div><button class="acao" onclick="criarContaReceber()">Lançar</button></div>
+                        <div><button class="acao" id="cr-botao-lancar" onclick="criarContaReceber()">Lançar</button></div>
+                        <div><button class="secundario" id="cr-botao-cancelar-edicao" onclick="cancelarEdicaoContaReceber()" hidden>Cancelar edição</button></div>
+                    </div>
+                    <div class="linha-form" style="align-items:center;">
+                        <div><label><input type="checkbox" id="cr-repetir" onchange="document.getElementById('cr-repetir-opcoes').hidden = !this.checked"> Repetir esta conta (ex.: conta anual em várias parcelas)</label></div>
+                        <div id="cr-repetir-opcoes" hidden style="display:flex; gap:12px;">
+                            <div><label>Quantidade</label><input type="number" id="cr-repetir-quantidade" min="2" max="60" value="12" style="width:70px"></div>
+                            <div><label>Intervalo</label><select id="cr-repetir-intervalo"><option value="mensal">Mensal</option><option value="anual">Anual</option></select></div>
+                        </div>
                     </div>
                     <table>
                         <thead><tr><th>Cliente</th><th>Histórico</th><th>Valor</th><th>Restante</th><th>Vencimento</th><th>Categoria</th><th>Status</th><th></th></tr></thead>
@@ -1358,6 +1395,13 @@
                         o movimento bancário correspondente é lançado automaticamente no extrato desse banco.
                     </p>
                     <select id="fin-banco-pagamento"><option value="">Nenhum (não lança no banco)</option></select>
+
+                    <h2 style="font-size:14px; margin-top:16px;">Espécie usada ao receber conta a receber (carteira)</h2>
+                    <p style="font-size:11px; color:var(--cor-texto-suave); margin-top:0;">
+                        Obrigatório ao clicar em "Receber" numa conta a receber - define a espécie que aparece
+                        discriminada no fechamento de caixa do dia do recebimento.
+                    </p>
+                    <select id="fin-forma-pagamento"><option value="">Selecione a espécie</option></select>
                 </div>
             </section>
 
@@ -1385,11 +1429,13 @@
                         <div><label>Código</label><input type="text" id="pc-codigo" style="width:90px"></div>
                         <div><label>Nome</label><input type="text" id="pc-nome"></div>
                         <div><label>Tipo</label>
-                            <select id="pc-tipo">
+                            <select id="pc-tipo" onchange="alternarCampoPercentualPlanoContas()">
                                 <option value="despesa">Despesa (contas a pagar)</option>
                                 <option value="receita">Receita (contas a receber)</option>
+                                <option value="resultado">Resultado (distribuição do lucro - fora do DRE)</option>
                             </select>
                         </div>
+                        <div id="pc-percentual-wrap" style="display:none;"><label>% do resultado</label><input type="number" id="pc-percentual" step="0.01" min="0" max="100" style="width:80px"></div>
                         <div><label>Ativo</label>
                             <select id="pc-ativo">
                                 <option value="1">Sim</option>
@@ -1447,6 +1493,68 @@
                 </div>
             </section>
 
+            <section id="secao-fechamento-mensal" class="secao">
+                <h1>Fechamento Mensal</h1>
+                <div class="card" id="area-fechamento-mensal">
+                    <p style="font-size:11.5px; color:var(--cor-texto-suave); margin-top:0;">
+                        Calcula o resultado do período (receitas − despesas) e, se for positivo, distribui entre as
+                        contas tipo "Resultado" ativas (proporcional ao % de cada uma, cadastradas em Plano de Contas),
+                        lançando uma conta a pagar em aberto por conta. Um período já fechado não pode ser fechado de novo.
+                    </p>
+                    <div class="linha-form">
+                        <div><label>De</label><input type="date" id="fm-inicio"></div>
+                        <div><label>Até</label><input type="date" id="fm-fim"></div>
+                        <div><button class="acao" onclick="prevVisualizarFechamentoMensal()">Pré-visualizar</button></div>
+                    </div>
+                    <table>
+                        <thead><tr><th>Linha</th><th style="text-align:right">Valor</th></tr></thead>
+                        <tbody id="tbody-fechamento-mensal-resumo"></tbody>
+                    </table>
+                    <h3 style="font-size:12.5px; margin:14px 0 4px;">Distribuição do resultado</h3>
+                    <table>
+                        <thead><tr><th>Conta</th><th>%</th><th style="text-align:right">Valor</th></tr></thead>
+                        <tbody id="tbody-fechamento-mensal-distribuicao"></tbody>
+                    </table>
+                    <p class="msg" id="msg-fechamento-mensal"></p>
+                    <button class="acao" id="fm-botao-confirmar" style="display:none; margin-top:8px;" onclick="confirmarFechamentoMensal()">Confirmar fechamento</button>
+                </div>
+                <div class="card">
+                    <h2 style="font-size:14px; margin-top:0;">Histórico de fechamentos</h2>
+                    <table>
+                        <thead><tr><th>Período</th><th>Receitas</th><th>Despesas</th><th>Resultado</th><th>Fechado por</th><th>Em</th></tr></thead>
+                        <tbody id="tbody-fechamentos-mensais"></tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section id="secao-transferencia-plano-contas" class="secao">
+                <h1>Transferência entre Contas</h1>
+                <div class="card">
+                    <p style="font-size:11.5px; color:var(--cor-texto-suave); margin-top:0;">
+                        Transfere um valor de uma conta do plano de contas para outra, com histórico. Só reclassifica
+                        contabilmente (aparece no balancete por conta) - não move saldo de caixa/banco.
+                    </p>
+                    <div class="linha-form">
+                        <div><label>Conta origem</label><select id="tpc-origem"></select></div>
+                        <div><label>Conta destino</label><select id="tpc-destino"></select></div>
+                        <div><label>Valor</label><input type="number" step="0.01" min="0.01" id="tpc-valor"></div>
+                        <div><label>Data</label><input type="date" id="tpc-data"></div>
+                    </div>
+                    <div class="linha-form">
+                        <div style="flex:1 1 100%"><label>Histórico</label><input type="text" id="tpc-historico" placeholder="Motivo da transferência" style="width:100%"></div>
+                    </div>
+                    <button class="acao" onclick="criarTransferenciaPlanoContas()">Transferir</button>
+                    <p class="msg" id="msg-transferencia-plano-contas"></p>
+                </div>
+                <div class="card">
+                    <h2 style="font-size:14px; margin-top:0;">Histórico de transferências</h2>
+                    <table>
+                        <thead><tr><th>Data</th><th>Origem</th><th>Destino</th><th style="text-align:right">Valor</th><th>Histórico</th><th>Feita por</th></tr></thead>
+                        <tbody id="tbody-transferencias-plano-contas"></tbody>
+                    </table>
+                </div>
+            </section>
+
             <section id="secao-relatorios-vendas" class="secao">
                 <h1>Relatórios de Vendas</h1>
                 <div class="card">
@@ -1475,6 +1583,15 @@
                         <tbody id="tbody-rv-vendas"></tbody>
                     </table>
                     <p style="font-size:12px; color:var(--cor-texto-suave); margin:8px 0 0;" id="totais-rv-vendas"></p>
+                </div>
+
+                <div class="card">
+                    <h2 style="font-size:14px; margin-top:0;">Vendas por espécie (forma de pagamento)</h2>
+                    <table>
+                        <thead><tr><th>Espécie</th><th>Qtd</th><th style="text-align:right">Valor</th></tr></thead>
+                        <tbody id="tbody-rv-especie"></tbody>
+                    </table>
+                    <p style="font-size:12px; color:var(--cor-texto-suave); margin:8px 0 0;" id="totais-rv-especie"></p>
                 </div>
 
                 <div class="card">
@@ -2214,6 +2331,29 @@
                 </div>
 
                 <div class="card">
+                    <h2>Bandeiras de cartão (tarifa deduzida na venda)</h2>
+                    <p style="font-size:12px; color:var(--cor-texto-suave); margin-top:0;">
+                        Cadastre cada bandeira (Visa, Master, Elo...) com a taxa cobrada pela maquininha/adquirente.
+                        No PDV, ao escolher cartão ou Pix, o operador seleciona a bandeira e o sistema já deduz a
+                        tarifa do valor recebido na hora da venda.
+                    </p>
+                    <input type="hidden" id="bc-id">
+                    <div class="linha-form">
+                        <div><label>Descrição</label><input type="text" id="bc-descricao" placeholder="ex: Visa"></div>
+                        <div><label>Taxa crédito (%)</label><input type="number" step="0.01" min="0" max="100" id="bc-taxa-credito" style="width:90px"></div>
+                        <div><label>Taxa débito (%)</label><input type="number" step="0.01" min="0" max="100" id="bc-taxa-debito" style="width:90px"></div>
+                        <div><label>Taxa Pix (%)</label><input type="number" step="0.01" min="0" max="100" id="bc-taxa-pix" style="width:90px"></div>
+                        <div><button class="acao" id="bc-botao" onclick="salvarBandeiraCartao()">Cadastrar</button></div>
+                        <div><button class="secundario" onclick="limparFormularioBandeiraCartao()" style="display:none;" id="bc-cancelar">Cancelar edição</button></div>
+                    </div>
+                    <table>
+                        <thead><tr><th>Descrição</th><th>Taxa crédito</th><th>Taxa débito</th><th>Taxa Pix</th><th>Ativa</th><th></th></tr></thead>
+                        <tbody id="tbody-bandeiras-cartao"></tbody>
+                    </table>
+                    <p class="msg" id="msg-bandeiras-cartao"></p>
+                </div>
+
+                <div class="card">
                     <h2>Gateway de pagamento (Pix/cartão online)</h2>
                     <p style="font-size:12px; color:var(--cor-texto-suave); margin-top:0;">
                         Cada empresa pode usar o gateway com a melhor taxa negociada. Sem configurar aqui, o checkout
@@ -2326,6 +2466,8 @@
             grupos: carregarGrupos,
             financeiro: () => { carregarSelectsFinanceiro().then(() => { carregarContasPagar(); carregarContasReceber(); carregarPagamentos(); }); },
             'plano-contas': () => { carregarPlanoContas(); carregarResultadoPeriodo(); },
+            'fechamento-mensal': () => { carregarFechamentosMensais(); },
+            'transferencia-plano-contas': () => { carregarSelectsTransferenciaPlanoContas(); carregarTransferenciasPlanoContas(); },
             'relatorios-vendas': carregarRelatoriosVendas,
             'relatorio-visitas': carregarRelatorioVisitas,
             'relatorio-cortesia': carregarRelatorioCortesia,
@@ -2338,9 +2480,43 @@
             'config-fiscal': () => { carregarConfigFiscal(); carregarCertificado(); carregarConfigLoja(); carregarConfigFrete(); },
             fiscal: () => { carregarRelatorioFiscal(); carregarVendasNaoFiscaisFiscal(); carregarNfcesDisponiveisFiscal(); },
             'caixa-consulta': carregarCaixaConsulta,
-            pagamentos: () => { carregarFormasPagamento(); carregarConfigPagamento(); },
+            pagamentos: () => { carregarFormasPagamento(); carregarBandeirasCartao(); carregarConfigPagamento(); },
             whatsapp: () => { carregarConfigWhatsapp(); alternarCamposProvedor(); baileysAtualizarStatus(); },
         };
+
+        // ---- Menu lateral: grupos retráteis (acordeão), lembrando o que ficou aberto ----
+
+        function itensDoGrupoMenu(label) {
+            const itens = [];
+            let el = label.nextElementSibling;
+            while (el && !el.classList.contains('grupo-label')) {
+                itens.push(el);
+                el = el.nextElementSibling;
+            }
+            return itens;
+        }
+
+        function gruposMenuAbertosSalvos() {
+            try { return JSON.parse(localStorage.getItem('menuGruposAbertos') || '[]'); } catch (e) { return []; }
+        }
+
+        function toggleGrupoMenu(label, forcarAberto) {
+            const aberto = forcarAberto !== undefined ? forcarAberto : !label.classList.contains('aberto');
+            label.classList.toggle('aberto', aberto);
+            itensDoGrupoMenu(label).forEach(el => { el.hidden = !aberto; });
+
+            const grupo = label.dataset.grupo;
+            const salvos = gruposMenuAbertosSalvos();
+            const novos = aberto ? Array.from(new Set([...salvos, grupo])) : salvos.filter(g => g !== grupo);
+            try { localStorage.setItem('menuGruposAbertos', JSON.stringify(novos)); } catch (e) {}
+        }
+
+        function inicializarMenuLateral() {
+            const salvos = gruposMenuAbertosSalvos();
+            document.querySelectorAll('.sidebar-nav .grupo-label.clicavel').forEach(label => {
+                toggleGrupoMenu(label, salvos.includes(label.dataset.grupo));
+            });
+        }
 
         function mostrarSecao(nome, botao) {
             document.querySelectorAll('.secao').forEach(s => s.classList.remove('ativa'));
@@ -2689,6 +2865,10 @@
                     <div class="sep"></div>
                 `).join('')}`;
             abrirJanelaImpressao('Inventário de Estoque', corpo, true);
+        }
+
+        function exportarRelatorioProdutosExcel() {
+            window.location = `${base}/exportar/produtos`;
         }
 
         function exportarInventarioExcel() {
@@ -3084,6 +3264,7 @@
                 'pr-credito-cbs', 'pr-ccredpres', 'pr-tipo-is', 'pr-cclasstrib-is', 'pr-aliquota-is',
                 'pr-destinacao', 'pr-tipo-credito',
             ].forEach(id => document.getElementById(id).value = '');
+            document.getElementById('pr-estoque').value = '0';
             document.getElementById('pr-preco').value = '';
             document.getElementById('pr-unidade').value = 'UN';
             document.getElementById('pr-fornecedor').value = '';
@@ -3543,7 +3724,10 @@
                     <td>R$ ${Number(c.valor_total).toFixed(2)}</td>
                     <td>${c.status}</td>
                     <td>
-                        ${c.status !== 'cancelada' ? `<button class="secundario" onclick="abrirConferenciaCompra(${c.id})">${c.status === 'pendente' ? 'Editar/Confirmar' : 'Editar vencimento'}</button>` : ''}
+                        ${c.status !== 'cancelada' ? `
+                            <button class="secundario" onclick="abrirConferenciaCompra(${c.id})">${c.status === 'pendente' ? 'Editar/Confirmar' : 'Editar'}</button>
+                            <button class="secundario" onclick="cancelarCompra(${c.id})">Cancelar</button>
+                        ` : ''}
                     </td>
                 </tr>
             `).join('') || '<tr><td colspan="7">Nenhuma nota de entrada registrada.</td></tr>';
@@ -3976,12 +4160,15 @@
                 ? String(compraConferenciaAtual.vencimento_conta_pagar).slice(0, 10) : '';
 
             const pendente = compraConferenciaAtual.status === 'pendente';
-            document.getElementById('compra-conf-tabela-itens').style.display = pendente ? '' : 'none';
+            const confirmada = compraConferenciaAtual.status === 'confirmada';
+            const editavel = pendente || confirmada;
             document.getElementById('compra-conf-btn-confirmar').style.display = pendente ? '' : 'none';
             document.getElementById('compra-conf-aviso-itens').style.display = pendente ? '' : 'none';
-            document.getElementById('compra-conf-campos-pendente').style.display = pendente ? '' : 'none';
+            document.getElementById('compra-conf-campos-pendente').style.display = editavel ? '' : 'none';
 
-            if (pendente) {
+            if (editavel) {
+                document.getElementById('compra-conf-fornecedor').innerHTML = fornecedoresCache
+                    .map(f => `<option value="${f.id}" ${f.id === compraConferenciaAtual.fornecedor_id ? 'selected' : ''}>${f.razao_social}</option>`).join('');
                 document.getElementById('compra-conf-numero').value = compraConferenciaAtual.numero_nota ?? '';
                 document.getElementById('compra-conf-serie').value = compraConferenciaAtual.serie_nota ?? '';
                 document.getElementById('compra-conf-data-emissao').value = compraConferenciaAtual.data_emissao
@@ -3995,25 +4182,30 @@
             document.getElementById('tbody-compra-conferencia').innerHTML = compraConferenciaAtual.itens.map(item => `
                 <tr>
                     <td>${item.descricao_xml ?? (item.produto ? item.produto.nome : '-')}</td>
-                    <td>${pendente
+                    <td>${editavel
                         ? `<input type="number" step="0.001" min="0.001" value="${item.quantidade}" style="width:80px" id="conf-qtd-${item.id}">`
                         : item.quantidade}</td>
-                    <td>${pendente
+                    <td>${editavel
                         ? `<input type="number" step="0.0001" min="0" value="${item.valor_unitario}" style="width:100px" id="conf-valor-${item.id}">`
                         : `R$ ${Number(item.valor_unitario).toFixed(4)}`}</td>
                     <td>
-                        ${item.produto
-                            ? item.produto.nome
-                            : `<select id="conf-produto-${item.id}">
+                        ${editavel
+                            ? `<select id="conf-produto-${item.id}" style="max-width:220px">
                                 <option value="">Selecionar produto...</option>
-                                ${produtosCache.map(p => `<option value="${p.id}">${p.nome}</option>`).join('')}
+                                ${produtosCache.map(p => `<option value="${p.id}" ${item.produto && item.produto.id === p.id ? 'selected' : ''}>${p.nome}</option>`).join('')}
                                 <option value="novo">+ Cadastrar novo produto</option>
                                </select>`
+                            : (item.produto ? item.produto.nome : '-')
                         }
                     </td>
-                    <td>
-                        ${pendente ? `<button class="secundario" onclick="salvarItemCompra(${item.id})">Salvar</button>` : ''}
-                        ${item.produto ? '' : `<button class="secundario" onclick="vincularItemCompra(${item.id})">Vincular</button>`}
+                    <td class="acoes-linha">
+                        ${editavel ? `
+                            <div class="grupo">
+                                <button class="secundario" onclick="salvarItemCompra(${item.id})">Salvar</button>
+                                <button class="secundario" onclick="vincularItemCompra(${item.id})">${item.produto ? 'Trocar produto' : 'Vincular'}</button>
+                                <button class="secundario" onclick="excluirItemCompra(${item.id})">Excluir</button>
+                            </div>
+                        ` : ''}
                     </td>
                 </tr>
             `).join('');
@@ -4066,6 +4258,11 @@
                 return;
             }
 
+            const item = compraConferenciaAtual.itens.find(i => i.id === itemId);
+            if (compraConferenciaAtual.status === 'confirmada' && item.produto && String(item.produto.id) !== valor) {
+                if (!confirm('Esta nota já foi confirmada. Trocar o produto deste item vai estornar o estoque já lançado no produto antigo e lançar no novo. Continuar?')) return;
+            }
+
             const resp = await fetch(`${base}/compras/${compraConferenciaAtual.id}/itens/${itemId}/vincular`, {
                 method: 'PUT', headers: headersJson, body: JSON.stringify(dados),
             });
@@ -4079,19 +4276,40 @@
             }
         }
 
+        async function excluirItemCompra(itemId) {
+            const msg = document.getElementById('msg-compra-conferencia');
+            const item = compraConferenciaAtual.itens.find(i => i.id === itemId);
+
+            const avisoEstoque = compraConferenciaAtual.status === 'confirmada' && item.produto
+                ? ' Como a nota já foi confirmada, o estoque já lançado para este item será estornado.'
+                : '';
+            if (!confirm(`Excluir este item da nota?${avisoEstoque}`)) return;
+
+            const resp = await fetch(`${base}/compras/${compraConferenciaAtual.id}/itens/${itemId}`, {
+                method: 'DELETE', headers: headersJson,
+            });
+
+            if (resp.ok) {
+                await abrirConferenciaCompra(compraConferenciaAtual.id);
+                carregarCompras();
+            } else {
+                const erro = await resp.json();
+                msg.className = 'msg erro';
+                msg.textContent = erro.message ?? 'Erro ao excluir o item.';
+            }
+        }
+
         async function salvarDadosCompra() {
             const msg = document.getElementById('msg-compra-conferencia');
-            const pendente = compraConferenciaAtual.status === 'pendente';
 
-            const dados = pendente ? {
+            const dados = {
+                fornecedor_id: Number(document.getElementById('compra-conf-fornecedor').value),
                 numero_nota: document.getElementById('compra-conf-numero').value || null,
                 serie_nota: document.getElementById('compra-conf-serie').value || null,
                 data_emissao: document.getElementById('compra-conf-data-emissao').value || null,
                 data_entrada: document.getElementById('compra-conf-data-entrada').value || null,
                 valor_frete: Number(document.getElementById('compra-conf-frete').value) || 0,
                 valor_desconto: Number(document.getElementById('compra-conf-desconto').value) || 0,
-                vencimento_conta_pagar: document.getElementById('compra-conf-vencimento').value || null,
-            } : {
                 vencimento_conta_pagar: document.getElementById('compra-conf-vencimento').value || null,
             };
 
@@ -4126,6 +4344,30 @@
                 const erro = await resp.json();
                 msg.className = 'msg erro';
                 msg.textContent = erro.message ?? 'Erro ao confirmar entrada.';
+            }
+        }
+
+        async function cancelarCompra(compraId) {
+            const compra = comprasCache.find(c => c.id === compraId);
+            const avisoEstoqueConta = compra && compra.status === 'confirmada'
+                ? ' Como a entrada já foi confirmada, o estoque lançado será estornado e o contas a pagar gerado (se ainda em aberto) será removido.'
+                : '';
+            if (!confirm(`Cancelar esta nota de entrada?${avisoEstoqueConta}`)) return;
+
+            const msg = document.getElementById('msg-compras');
+            const resp = await fetch(`${base}/compras/${compraId}/cancelar`, { method: 'PUT', headers: headersJson });
+
+            if (resp.ok) {
+                msg.className = 'msg sucesso';
+                msg.textContent = 'Nota de entrada cancelada.';
+                if (compraConferenciaAtual && compraConferenciaAtual.id === compraId) {
+                    document.getElementById('compra-conferencia-card').style.display = 'none';
+                }
+                carregarCompras();
+            } else {
+                const erro = await resp.json();
+                msg.className = 'msg erro';
+                msg.textContent = erro.message ?? 'Erro ao cancelar a nota de entrada.';
             }
         }
 
@@ -4440,15 +4682,15 @@
             } else if (chave === 'resultado') {
                 const r = d.r;
                 linhas = [['Linha', 'Valor'],
-                    ['002.001 - Receita de produtos', csvNum(r.receita_produtos)],
-                    ['002.002 - Receita de serviços', csvNum(r.receita_servicos)],
-                    ['Total de receitas', csvNum(r.total_receitas)]]
+                    ['002.001 - Receita de produtos (bruto)', csvNum(r.receita_produtos)],
+                    ['002.002 - Receita de serviços (bruto)', csvNum(r.receita_servicos)],
+                    ['Total de receitas (bruto)', csvNum(r.total_receitas)]]
                     .concat(r.despesas.map(x => [csvTxt('(-) ' + (x.codigo ?? '') + ' - ' + x.nome), csvNum(x.total)]))
-                    .concat([['Total de outras despesas', csvNum(r.total_despesas)],
+                    .concat([['Total de despesas', csvNum(r.total_despesas)],
                         ['RESULTADO DO PERÍODO', csvNum(r.resultado)],
-                        ['Memo - faturamento bruto (não entra no resultado)', csvNum(r.memo.faturamento_bruto)],
-                        ['Memo - custo das vendas (não entra no resultado)', csvNum(r.memo.custo_total)],
-                        ['Memo - 001.015 descontos concedidos (informativa)', csvNum(r.memo.descontos_concedidos)]]);
+                        ['Memo - receita de produtos líquida (venda - custo - desconto)', csvNum(r.receita_produtos_liquida)],
+                        ['Memo - receita de serviços líquida (venda - custo - desconto)', csvNum(r.receita_servicos_liquida)],
+                        ['Memo - custo das vendas (não entra no resultado)', csvNum(r.memo.custo_total)]]);
             } else if (chave === 'vendas') {
                 const v = d.vendas;
                 linhas = [['Venda', 'Data', 'Hora', 'Canal', 'Atendente', 'Vendedor', 'Forma de pagamento', 'Itens', 'Brindes', 'Desconto', 'Total', 'Observação']]
@@ -4948,21 +5190,26 @@
             document.getElementById('cpl-proxima').disabled = resposta.pagina >= resposta.ultima_pagina;
         }
 
+        let listaContasPagarAtual = [];
+        let contaPagarEditandoId = null;
+
         async function carregarContasPagar() {
             const resp = await fetch(`${base}/contas-pagar`);
             const lista = await resp.json();
+            listaContasPagarAtual = lista;
             document.getElementById('tbody-contas-pagar').innerHTML = lista.map(c => {
                 const restante = Number(c.valor) - Number(c.valor_pago ?? 0);
+                const beneficiario = c.fornecedor?.razao_social ?? c.atendente?.nome ?? c.vendedor?.nome ?? '-';
                 return `
                 <tr>
-                    <td>${c.fornecedor ? c.fornecedor.razao_social : '-'}</td>
+                    <td>${esc(beneficiario)}</td>
                     <td>${c.historico ?? '-'}</td>
                     <td>R$ ${Number(c.valor).toFixed(2)}</td>
                     <td>${c.status === 'pago' ? '-' : `R$ ${restante.toFixed(2)}`}</td>
                     <td>${c.vencimento}</td>
                     <td>${c.plano_contas ? c.plano_contas.nome : '-'}</td>
                     <td><span class="status status-${c.status}">${c.status}</span></td>
-                    <td>${['pago', 'parcial'].includes(c.status)
+                    <td>${c.status !== 'pago' ? `<button class="secundario" onclick="editarContaPagar(${c.id})">Editar</button> ` : ''}${['pago', 'parcial'].includes(c.status)
                         ? `${c.status === 'parcial' ? `<button class="secundario" onclick="pagarContaPagar(${c.id})">Pagar mais</button> ` : ''}<button class="secundario" onclick="estornarContaPagar(${c.id})">Desfazer</button>`
                         : `<button class="secundario" onclick="pagarContaPagar(${c.id})">Marcar pago</button>`}</td>
                 </tr>
@@ -4970,23 +5217,61 @@
             }).join('') || '<tr><td colspan="8">Nenhuma conta a pagar.</td></tr>';
         }
 
+        function editarContaPagar(id) {
+            const c = listaContasPagarAtual.find(x => x.id === id);
+            if (!c) return;
+
+            contaPagarEditandoId = id;
+            document.getElementById('cp-fornecedor').value = c.fornecedor_id ?? '';
+            document.getElementById('cp-atendente').value = c.atendente_id ?? '';
+            document.getElementById('cp-vendedor').value = c.vendedor_id ?? '';
+            document.getElementById('cp-historico').value = c.historico ?? '';
+            document.getElementById('cp-conta-valor').value = c.valor;
+            document.getElementById('cp-vencimento').value = c.vencimento.substring(0, 10);
+            document.getElementById('cp-plano-conta').value = c.plano_conta_id ?? '';
+            document.getElementById('cp-repetir').checked = false;
+            document.getElementById('cp-repetir-opcoes').hidden = true;
+            document.getElementById('cp-botao-lancar').textContent = 'Salvar edição';
+            document.getElementById('cp-botao-cancelar-edicao').hidden = false;
+            document.getElementById('cp-conta-valor').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+
+        function cancelarEdicaoContaPagar() {
+            contaPagarEditandoId = null;
+            document.getElementById('cp-fornecedor').value = '';
+            document.getElementById('cp-atendente').value = '';
+            document.getElementById('cp-vendedor').value = '';
+            document.getElementById('cp-historico').value = '';
+            document.getElementById('cp-conta-valor').value = '';
+            document.getElementById('cp-vencimento').value = '';
+            document.getElementById('cp-plano-conta').value = '';
+            document.getElementById('cp-botao-lancar').textContent = 'Lançar';
+            document.getElementById('cp-botao-cancelar-edicao').hidden = true;
+        }
+
         async function criarContaPagar() {
+            const editandoId = contaPagarEditandoId;
+            const repetir = !editandoId && document.getElementById('cp-repetir').checked;
             const dados = {
                 fornecedor_id: document.getElementById('cp-fornecedor').value || null,
+                atendente_id: document.getElementById('cp-atendente').value || null,
+                vendedor_id: document.getElementById('cp-vendedor').value || null,
                 historico: document.getElementById('cp-historico').value || null,
-                valor: Number(document.getElementById('cp-valor').value),
+                valor: Number(document.getElementById('cp-conta-valor').value.replace(',', '.')),
                 vencimento: document.getElementById('cp-vencimento').value,
                 plano_conta_id: document.getElementById('cp-plano-conta').value || null,
             };
-            const resp = await fetch(`${base}/contas-pagar`, { method: 'POST', headers: headersJson, body: JSON.stringify(dados) });
+            if (!editandoId) {
+                dados.repetir_quantidade = repetir ? Number(document.getElementById('cp-repetir-quantidade').value) : null;
+                dados.repetir_intervalo = repetir ? document.getElementById('cp-repetir-intervalo').value : null;
+            }
+            const url = editandoId ? `${base}/contas-pagar/${editandoId}` : `${base}/contas-pagar`;
+            const resp = await fetch(url, { method: editandoId ? 'PUT' : 'POST', headers: headersJson, body: JSON.stringify(dados) });
             const resposta = await resp.json();
             const msg = document.getElementById('msg-contas-pagar');
             if (!resp.ok) { msg.className = 'msg erro'; msg.textContent = resposta.message || JSON.stringify(resposta.errors); return; }
-            msg.className = 'msg ok'; msg.textContent = 'Conta lançada.';
-            document.getElementById('cp-fornecedor').value = '';
-            document.getElementById('cp-historico').value = '';
-            document.getElementById('cp-valor').value = '';
-            document.getElementById('cp-vencimento').value = '';
+            msg.className = 'msg ok'; msg.textContent = editandoId ? 'Conta atualizada.' : (repetir ? `${resposta.length} conta(s) lançada(s).` : 'Conta lançada.');
+            cancelarEdicaoContaPagar();
             carregarContasPagar();
         }
 
@@ -5006,9 +5291,13 @@
             carregarContasPagar();
         }
 
+        let listaContasReceberAtual = [];
+        let contaReceberEditandoId = null;
+
         async function carregarContasReceber() {
             const resp = await fetch(`${base}/contas-receber`);
             const lista = await resp.json();
+            listaContasReceberAtual = lista;
             document.getElementById('tbody-contas-receber').innerHTML = lista.map(c => {
                 const restante = Number(c.valor) - Number(c.valor_pago ?? 0);
                 return `
@@ -5020,7 +5309,7 @@
                     <td>${c.vencimento}</td>
                     <td>${c.plano_contas ? c.plano_contas.nome : '-'}</td>
                     <td><span class="status status-${c.status}">${c.status}</span></td>
-                    <td>${['pago', 'parcial'].includes(c.status)
+                    <td>${c.status !== 'pago' ? `<button class="secundario" onclick="editarContaReceber(${c.id})">Editar</button> ` : ''}${['pago', 'parcial'].includes(c.status)
                         ? `${c.status === 'parcial' ? `<button class="secundario" onclick="pagarContaReceber(${c.id})">Receber mais</button> ` : ''}<button class="secundario" onclick="estornarContaReceber(${c.id})">Desfazer</button>`
                         : `<button class="secundario" onclick="pagarContaReceber(${c.id})">Marcar pago</button>`}</td>
                 </tr>
@@ -5028,32 +5317,66 @@
             }).join('') || '<tr><td colspan="8">Nenhuma conta a receber.</td></tr>';
         }
 
-        async function criarContaReceber() {
-            const dados = {
-                cliente_id: document.getElementById('cr-cliente').value || null,
-                historico: document.getElementById('cr-historico').value || null,
-                valor: Number(document.getElementById('cr-valor').value),
-                vencimento: document.getElementById('cr-vencimento').value,
-                plano_conta_id: document.getElementById('cr-plano-conta').value || null,
-            };
-            const resp = await fetch(`${base}/contas-receber`, { method: 'POST', headers: headersJson, body: JSON.stringify(dados) });
-            const resposta = await resp.json();
-            const msg = document.getElementById('msg-contas-receber');
-            if (!resp.ok) { msg.className = 'msg erro'; msg.textContent = resposta.message || JSON.stringify(resposta.errors); return; }
-            msg.className = 'msg ok'; msg.textContent = 'Conta lançada.';
+        function editarContaReceber(id) {
+            const c = listaContasReceberAtual.find(x => x.id === id);
+            if (!c) return;
+
+            contaReceberEditandoId = id;
+            document.getElementById('cr-cliente').value = c.cliente_id ?? '';
+            document.getElementById('cr-historico').value = c.historico ?? '';
+            document.getElementById('cr-valor').value = c.valor;
+            document.getElementById('cr-vencimento').value = c.vencimento.substring(0, 10);
+            document.getElementById('cr-plano-conta').value = c.plano_conta_id ?? '';
+            document.getElementById('cr-repetir').checked = false;
+            document.getElementById('cr-repetir-opcoes').hidden = true;
+            document.getElementById('cr-botao-lancar').textContent = 'Salvar edição';
+            document.getElementById('cr-botao-cancelar-edicao').hidden = false;
+            document.getElementById('cr-valor').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+
+        function cancelarEdicaoContaReceber() {
+            contaReceberEditandoId = null;
             document.getElementById('cr-cliente').value = '';
             document.getElementById('cr-historico').value = '';
             document.getElementById('cr-valor').value = '';
             document.getElementById('cr-vencimento').value = '';
+            document.getElementById('cr-plano-conta').value = '';
+            document.getElementById('cr-botao-lancar').textContent = 'Lançar';
+            document.getElementById('cr-botao-cancelar-edicao').hidden = true;
+        }
+
+        async function criarContaReceber() {
+            const editandoId = contaReceberEditandoId;
+            const repetir = !editandoId && document.getElementById('cr-repetir').checked;
+            const dados = {
+                cliente_id: document.getElementById('cr-cliente').value || null,
+                historico: document.getElementById('cr-historico').value || null,
+                valor: Number(document.getElementById('cr-valor').value.replace(',', '.')),
+                vencimento: document.getElementById('cr-vencimento').value,
+                plano_conta_id: document.getElementById('cr-plano-conta').value || null,
+            };
+            if (!editandoId) {
+                dados.repetir_quantidade = repetir ? Number(document.getElementById('cr-repetir-quantidade').value) : null;
+                dados.repetir_intervalo = repetir ? document.getElementById('cr-repetir-intervalo').value : null;
+            }
+            const url = editandoId ? `${base}/contas-receber/${editandoId}` : `${base}/contas-receber`;
+            const resp = await fetch(url, { method: editandoId ? 'PUT' : 'POST', headers: headersJson, body: JSON.stringify(dados) });
+            const resposta = await resp.json();
+            const msg = document.getElementById('msg-contas-receber');
+            if (!resp.ok) { msg.className = 'msg erro'; msg.textContent = resposta.message || JSON.stringify(resposta.errors); return; }
+            msg.className = 'msg ok'; msg.textContent = editandoId ? 'Conta atualizada.' : (repetir ? `${resposta.length} conta(s) lançada(s).` : 'Conta lançada.');
+            cancelarEdicaoContaReceber();
             carregarContasReceber();
         }
 
         async function pagarContaReceber(id) {
+            const formaPagamentoId = document.getElementById('fin-forma-pagamento').value || null;
+            if (!formaPagamentoId) { alert('Selecione a espécie usada no recebimento (acima, em "Espécie usada ao receber conta a receber") antes de clicar em Receber.'); return; }
             const bancoId = document.getElementById('fin-banco-pagamento').value || null;
             const valorTexto = prompt('Valor a receber agora (deixe em branco para receber o restante todo):');
             if (valorTexto === null) return;
             const valor = valorTexto.trim() === '' ? null : Number(valorTexto.replace(',', '.'));
-            const resp = await fetch(`${base}/contas-receber/${id}/pagar`, { method: 'PUT', headers: headersJson, body: JSON.stringify({ banco_id: bancoId, valor }) });
+            const resp = await fetch(`${base}/contas-receber/${id}/pagar`, { method: 'PUT', headers: headersJson, body: JSON.stringify({ banco_id: bancoId, forma_pagamento_id: formaPagamentoId, valor }) });
             if (!resp.ok) { const erro = await resp.json(); alert(erro.message ?? 'Erro ao receber.'); return; }
             carregarContasReceber();
         }
@@ -5065,12 +5388,14 @@
         }
 
         async function carregarSelectsFinanceiro() {
-            const [planos, bancosLista, fornecedoresLista, clientesLista, formasLista] = await Promise.all([
+            const [planos, bancosLista, fornecedoresLista, clientesLista, formasLista, atendentesLista, vendedoresLista] = await Promise.all([
                 fetch(`${base}/plano-contas`).then(r => r.json()),
                 fetch(`${base}/bancos`).then(r => r.json()),
                 fetch(`${base}/fornecedores`).then(r => r.json()),
                 fetch(`${base}/clientes`).then(r => r.json()),
                 fetch(`${base}/formas-pagamento`).then(r => r.json()),
+                fetch(`${base}/atendentes`).then(r => r.json()),
+                fetch(`${base}/vendedores`).then(r => r.json()),
             ]);
             fornecedoresParaBeneficiario = fornecedoresLista;
 
@@ -5084,9 +5409,15 @@
                 bancosLista.map(b => `<option value="${b.id}">${b.nome}</option>`).join('');
             document.getElementById('cp-fornecedor').innerHTML = '<option value="">Nenhum</option>' +
                 fornecedoresLista.map(f => `<option value="${f.id}">${f.razao_social}</option>`).join('');
+            document.getElementById('cp-atendente').innerHTML = '<option value="">Nenhum</option>' +
+                atendentesLista.map(a => `<option value="${a.id}">${esc(a.nome)}</option>`).join('');
+            document.getElementById('cp-vendedor').innerHTML = '<option value="">Nenhum</option>' +
+                vendedoresLista.map(v => `<option value="${v.id}">${esc(v.nome)}</option>`).join('');
             document.getElementById('cr-cliente').innerHTML = '<option value="">Nenhum</option>' +
                 clientesLista.map(c => `<option value="${c.id}">${esc(c.nome)}</option>`).join('');
             document.getElementById('pg-forma-pagamento').innerHTML = '<option value="">Não informada</option>' +
+                formasLista.filter(f => f.ativo).map(f => `<option value="${f.id}">${esc(f.descricao)}</option>`).join('');
+            document.getElementById('fin-forma-pagamento').innerHTML = '<option value="">Selecione a espécie</option>' +
                 formasLista.filter(f => f.ativo).map(f => `<option value="${f.id}">${esc(f.descricao)}</option>`).join('');
         }
 
@@ -5270,11 +5601,16 @@
                 <tr>
                     <td>${p.codigo ?? '-'}</td>
                     <td>${p.nome}</td>
-                    <td>${p.tipo}</td>
+                    <td>${p.tipo}${p.tipo === 'resultado' && p.percentual ? ` (${Number(p.percentual)}%)` : ''}</td>
                     <td>${p.ativo ? 'Sim' : 'Não'}</td>
                     <td><button class="secundario" onclick="editarPlanoContas(${p.id})">Editar</button></td>
                 </tr>
             `).join('') || '<tr><td colspan="5">Nenhuma categoria cadastrada.</td></tr>';
+        }
+
+        function alternarCampoPercentualPlanoContas() {
+            document.getElementById('pc-percentual-wrap').style.display =
+                document.getElementById('pc-tipo').value === 'resultado' ? 'block' : 'none';
         }
 
         function editarPlanoContas(id) {
@@ -5284,6 +5620,8 @@
             document.getElementById('pc-codigo').value = p.codigo ?? '';
             document.getElementById('pc-nome').value = p.nome;
             document.getElementById('pc-tipo').value = p.tipo;
+            document.getElementById('pc-percentual').value = p.percentual ?? '';
+            alternarCampoPercentualPlanoContas();
             document.getElementById('pc-ativo').value = p.ativo ? '1' : '0';
             document.getElementById('pc-botao').textContent = 'Salvar edição';
             document.getElementById('pc-cancelar').style.display = 'inline-block';
@@ -5295,6 +5633,8 @@
             document.getElementById('pc-codigo').value = '';
             document.getElementById('pc-nome').value = '';
             document.getElementById('pc-tipo').value = 'despesa';
+            document.getElementById('pc-percentual').value = '';
+            alternarCampoPercentualPlanoContas();
             document.getElementById('pc-ativo').value = '1';
             document.getElementById('pc-botao').textContent = 'Cadastrar';
             document.getElementById('pc-cancelar').style.display = 'none';
@@ -5306,6 +5646,8 @@
                 codigo: document.getElementById('pc-codigo').value || null,
                 nome: document.getElementById('pc-nome').value,
                 tipo: document.getElementById('pc-tipo').value,
+                percentual: document.getElementById('pc-tipo').value === 'resultado'
+                    ? (document.getElementById('pc-percentual').value || null) : null,
                 ativo: document.getElementById('pc-ativo').value === '1',
             };
             const url = id ? `${base}/plano-contas/${id}` : `${base}/plano-contas`;
@@ -5360,18 +5702,162 @@
 
             ultimosRelatorios.resultado = { r, inicio, fim };
             document.getElementById('tbody-resultado').innerHTML =
-                linha('002.001 - Receita de produtos (venda − custo − desconto)', r.receita_produtos) +
-                linha('002.002 - Receita de serviços (venda − custo − desconto)', r.receita_servicos) +
-                linha('Total de receitas', r.total_receitas, negrito) +
+                linha(`002.001 - Receita de produtos (bruto - líquido ${brl(r.receita_produtos_liquida)})`, r.receita_produtos) +
+                linha(`002.002 - Receita de serviços (bruto - líquido ${brl(r.receita_servicos_liquida)})`, r.receita_servicos) +
+                linha('Total de receitas (bruto)', r.total_receitas, negrito) +
                 r.despesas.map(d => linha(`(−) ${esc(d.codigo ?? '')} - ${esc(d.nome)}`, d.total)).join('') +
-                linha('Total de outras despesas', r.total_despesas, negrito) +
+                linha('Total de despesas', r.total_despesas, negrito) +
                 linha('RESULTADO DO PERÍODO', r.resultado, negrito + ' border-top:2px solid #000;') +
                 '<tr><td colspan="2" style="padding-top:14px; font-size:11px; text-transform:uppercase; color:var(--cor-texto-suave);">Memo - não entram no resultado</td></tr>' +
-                linha('Faturamento bruto (antes do custo e do desconto)', r.memo.faturamento_bruto, memo) +
-                linha('Custo das vendas', r.memo.custo_total, memo) +
-                linha('001.015 - Descontos concedidos (informativa, já deduzida da receita)', r.memo.descontos_concedidos, memo) +
+                linha('Custo das vendas (informativo - já embutido no bruto − líquido de cada linha acima)', r.memo.custo_total, memo) +
                 linha('Receitas do PDV (dentro do total de receitas)', r.por_canal.pdv, memo) +
                 linha('Receitas da loja online (dentro do total de receitas)', r.por_canal.site, memo);
+        }
+
+        // ---- Fechamento mensal (distribuição do resultado) ----
+
+        let previewFechamentoMensal = null;
+
+        async function prevVisualizarFechamentoMensal() {
+            const inicio = document.getElementById('fm-inicio').value;
+            const fim = document.getElementById('fm-fim').value;
+            const msg = document.getElementById('msg-fechamento-mensal');
+            const botaoConfirmar = document.getElementById('fm-botao-confirmar');
+            botaoConfirmar.style.display = 'none';
+            previewFechamentoMensal = null;
+
+            if (!inicio || !fim) { msg.className = 'msg erro'; msg.textContent = 'Informe o período (de/até).'; return; }
+
+            const resp = await fetch(`${base}/fechamento-mensal-preview?data_inicio=${inicio}&data_fim=${fim}`);
+            const r = await resp.json();
+            if (!resp.ok) { msg.className = 'msg erro'; msg.textContent = r.message || 'Não foi possível calcular o resultado.'; return; }
+
+            const brl = v => `R$ ${Number(v).toFixed(2).replace('.', ',')}`;
+            const linhaFm = (nome, valor, estilo = '') => `<tr style="${estilo}"><td>${nome}</td><td style="text-align:right">${brl(valor)}</td></tr>`;
+            document.getElementById('tbody-fechamento-mensal-resumo').innerHTML =
+                linhaFm(`002.001 - Receita de produtos (bruto - líquido ${brl(r.receita_produtos_liquida)})`, r.receita_produtos) +
+                linhaFm(`002.002 - Receita de serviços (bruto - líquido ${brl(r.receita_servicos_liquida)})`, r.receita_servicos) +
+                linhaFm('Total de receitas (bruto)', r.total_receitas, 'font-weight:700;') +
+                r.despesas.map(d => linhaFm(`(−) ${esc(d.codigo ?? '')} - ${esc(d.nome)}`, d.total)).join('') +
+                linhaFm('Total de despesas', r.total_despesas, 'font-weight:700;') +
+                linhaFm('RESULTADO DO PERÍODO', r.resultado, 'font-weight:700; border-top:2px solid #000;') +
+                '<tr><td colspan="2" style="padding-top:10px; font-size:11px; text-transform:uppercase; color:var(--cor-texto-suave);">Memo - não entra no resultado</td></tr>' +
+                linhaFm('Custo das vendas (informativo - já embutido no bruto − líquido de cada linha acima)', r.memo.custo_total, 'color:var(--cor-texto-suave); font-size:12px;');
+            const linhaPrejuizo = r.prejuizo
+                ? `<tr><td>${esc(r.prejuizo.codigo ?? '')} - ${esc(r.prejuizo.nome)}</td><td>-</td><td style="text-align:right">${brl(r.prejuizo.valor)}</td></tr>`
+                : '';
+            document.getElementById('tbody-fechamento-mensal-distribuicao').innerHTML =
+                r.distribuicao.map(d => `
+                    <tr><td>${esc(d.codigo ?? '')} - ${esc(d.nome)}</td><td>${Number(d.percentual)}%</td><td style="text-align:right">${brl(d.valor)}</td></tr>
+                `).join('') + linhaPrejuizo
+                || '<tr><td colspan="3">Nenhuma conta tipo "Resultado" cadastrada.</td></tr>';
+
+            if (r.ja_fechado) {
+                msg.className = 'msg erro';
+                msg.textContent = 'Este período já tem um fechamento registrado (ou se sobrepõe a um) - não é possível fechar de novo.';
+                return;
+            }
+            if (r.resultado < 0) {
+                msg.className = 'msg';
+                msg.textContent = r.prejuizo
+                    ? `Prejuízo do período: ${brl(r.prejuizo.valor)}, a debitar na conta ${r.prejuizo.codigo} - ${r.prejuizo.nome}.`
+                    : 'Prejuízo no período, mas a conta 003.004 não está cadastrada - nada será lançado para cobrir o prejuízo.';
+            } else if (r.resultado == 0) {
+                msg.className = 'msg';
+                msg.textContent = 'Resultado zero neste período: nada a distribuir, mas o fechamento ainda pode ser registrado.';
+            } else {
+                msg.className = 'msg';
+                msg.textContent = '';
+            }
+            previewFechamentoMensal = { data_inicio: inicio, data_fim: fim };
+            botaoConfirmar.style.display = 'inline-block';
+        }
+
+        async function confirmarFechamentoMensal() {
+            if (!previewFechamentoMensal) return;
+            if (!confirm(`Confirmar o fechamento de ${previewFechamentoMensal.data_inicio} até ${previewFechamentoMensal.data_fim}? Isso lança as contas a pagar de distribuição e não pode ser desfeito por aqui.`)) return;
+
+            const msg = document.getElementById('msg-fechamento-mensal');
+            const resp = await fetch(`${base}/fechamento-mensal`, {
+                method: 'POST', headers: headersJson, body: JSON.stringify(previewFechamentoMensal),
+            });
+            const resposta = await resp.json();
+            if (!resp.ok) { msg.className = 'msg erro'; msg.textContent = resposta.message || 'Não foi possível confirmar o fechamento.'; return; }
+
+            msg.className = 'msg ok'; msg.textContent = 'Fechamento confirmado e lançamentos gerados.';
+            document.getElementById('fm-botao-confirmar').style.display = 'none';
+            previewFechamentoMensal = null;
+            carregarFechamentosMensais();
+        }
+
+        async function carregarFechamentosMensais() {
+            const resp = await fetch(`${base}/fechamentos-mensais`);
+            const lista = await resp.json();
+            const brl = v => `R$ ${Number(v).toFixed(2).replace('.', ',')}`;
+            document.getElementById('tbody-fechamentos-mensais').innerHTML = lista.map(f => `
+                <tr>
+                    <td>${f.data_inicio.slice(0, 10)} a ${f.data_fim.slice(0, 10)}</td>
+                    <td>${brl(f.total_receitas)}</td>
+                    <td>${brl(f.total_despesas)}</td>
+                    <td>${brl(f.resultado)}</td>
+                    <td>${f.usuario ? esc(f.usuario.name) : '-'}</td>
+                    <td>${f.created_at.slice(0, 10)}</td>
+                </tr>
+            `).join('') || '<tr><td colspan="6">Nenhum fechamento mensal registrado ainda.</td></tr>';
+        }
+
+        // ---- Transferência entre contas do plano de contas ----
+
+        async function carregarSelectsTransferenciaPlanoContas() {
+            const resp = await fetch(`${base}/plano-contas`);
+            const contas = await resp.json();
+            const opcoes = contas.map(c => `<option value="${c.id}">${esc(c.codigo ?? '-')} - ${esc(c.nome)}</option>`).join('');
+            document.getElementById('tpc-origem').innerHTML = opcoes;
+            document.getElementById('tpc-destino').innerHTML = opcoes;
+            if (!document.getElementById('tpc-data').value) {
+                document.getElementById('tpc-data').value = new Date().toISOString().slice(0, 10);
+            }
+        }
+
+        async function criarTransferenciaPlanoContas() {
+            const msg = document.getElementById('msg-transferencia-plano-contas');
+            const dados = {
+                plano_conta_origem_id: document.getElementById('tpc-origem').value,
+                plano_conta_destino_id: document.getElementById('tpc-destino').value,
+                valor: document.getElementById('tpc-valor').value,
+                data: document.getElementById('tpc-data').value,
+                historico: document.getElementById('tpc-historico').value,
+            };
+            if (dados.plano_conta_origem_id === dados.plano_conta_destino_id) {
+                msg.className = 'msg erro'; msg.textContent = 'A conta origem e a conta destino devem ser diferentes.'; return;
+            }
+
+            const resp = await fetch(`${base}/transferencias-plano-contas`, {
+                method: 'POST', headers: headersJson, body: JSON.stringify(dados),
+            });
+            const resposta = await resp.json();
+            if (!resp.ok) { msg.className = 'msg erro'; msg.textContent = resposta.message || JSON.stringify(resposta.errors); return; }
+
+            msg.className = 'msg ok'; msg.textContent = 'Transferência registrada.';
+            document.getElementById('tpc-valor').value = '';
+            document.getElementById('tpc-historico').value = '';
+            carregarTransferenciasPlanoContas();
+        }
+
+        async function carregarTransferenciasPlanoContas() {
+            const resp = await fetch(`${base}/transferencias-plano-contas`);
+            const lista = await resp.json();
+            const brl = v => `R$ ${Number(v).toFixed(2).replace('.', ',')}`;
+            document.getElementById('tbody-transferencias-plano-contas').innerHTML = lista.map(t => `
+                <tr>
+                    <td>${t.data.slice(0, 10)}</td>
+                    <td>${esc(t.plano_conta_origem.codigo ?? '-')} - ${esc(t.plano_conta_origem.nome)}</td>
+                    <td>${esc(t.plano_conta_destino.codigo ?? '-')} - ${esc(t.plano_conta_destino.nome)}</td>
+                    <td style="text-align:right">${brl(t.valor)}</td>
+                    <td>${esc(t.historico)}</td>
+                    <td>${t.usuario ? esc(t.usuario.name) : '-'}</td>
+                </tr>
+            `).join('') || '<tr><td colspan="6">Nenhuma transferência registrada ainda.</td></tr>';
         }
 
         // ---- Cancelamento de pedidos (retaguarda) ----
@@ -5420,9 +5906,10 @@
             const brl = v => `R$ ${Number(v).toFixed(2).replace('.', ',')}`;
 
             try {
-                const [vendas, itens, maisVendidos, abc, lucratividade] = await Promise.all([
+                const [vendas, itens, porEspecie, maisVendidos, abc, lucratividade] = await Promise.all([
                     fetch(`${base}/vendas-relatorio?${params}`).then(r => r.json()),
                     fetch(`${base}/itens-vendidos-relatorio?${params}`).then(r => r.json()),
+                    fetch(`${base}/vendas-por-especie-relatorio?${params}`).then(r => r.json()),
                     fetch(`${base}/produtos-mais-vendidos-relatorio?${params}`).then(r => r.json()),
                     fetch(`${base}/curva-abc-relatorio?${params}`).then(r => r.json()),
                     fetch(`${base}/lucratividade-relatorio?${params}`).then(r => r.json()),
@@ -5464,6 +5951,15 @@
                     ` | Serviços: ${itens.por_tipo.servicos.itens} linha(s), ${brl(itens.por_tipo.servicos.valor_total)}` +
                     (itens.sem_receita.itens ? ` | Consumo interno/cortesia (fora do total): ${itens.sem_receita.itens} linha(s), ${itens.sem_receita.quantidade} unidade(s)` : '') +
                     (itens.cancelados.itens ? ` | Cancelados (fora do total): ${itens.cancelados.itens} linha(s), ${itens.cancelados.quantidade} unidade(s), ${brl(itens.cancelados.valor_total)}` : '');
+
+                document.getElementById('tbody-rv-especie').innerHTML = porEspecie.por_especie.map(e => `
+                    <tr${e.informativa ? ' style="color:var(--cor-texto-suave); font-style:italic;"' : ''}>
+                        <td>${esc(e.descricao)}${e.informativa ? ' <span class="selo info">fora do total</span>' : ''}</td>
+                        <td>${e.quantidade}</td><td style="text-align:right">${brl(e.valor)}</td>
+                    </tr>
+                `).join('') || '<tr><td colspan="3">Nenhuma venda paga no período.</td></tr>';
+                document.getElementById('totais-rv-especie').textContent =
+                    `${porEspecie.qtd_vendas} venda(s) - total ${brl(porEspecie.total_vendas)} - em dinheiro ${brl(porEspecie.vendas_dinheiro)}`;
 
                 document.getElementById('tbody-rv-mais-vendidos').innerHTML = maisVendidos.linhas.map(p => `
                     <tr><td>${esc(p.produto)}</td><td>${p.quantidade}</td><td>${brl(p.valor_total)}</td></tr>
@@ -6836,6 +7332,71 @@
             carregarFormasPagamento();
         }
 
+        let bandeirasCartaoCache = [];
+
+        async function carregarBandeirasCartao() {
+            const resp = await fetch(`${base}/bandeiras-cartao`);
+            bandeirasCartaoCache = await resp.json();
+            document.getElementById('tbody-bandeiras-cartao').innerHTML = bandeirasCartaoCache.map(b => `
+                <tr>
+                    <td>${b.descricao}</td>
+                    <td>${Number(b.taxa_credito)}%</td>
+                    <td>${Number(b.taxa_debito)}%</td>
+                    <td>${Number(b.taxa_pix)}%</td>
+                    <td>${b.ativo ? 'Sim' : 'Não'}</td>
+                    <td>
+                        <button class="secundario" onclick="editarBandeiraCartao(${b.id})">Editar</button>
+                        <button class="secundario" onclick="alternarBandeiraCartao(${b.id}, ${!b.ativo})">${b.ativo ? 'Desativar' : 'Ativar'}</button>
+                    </td>
+                </tr>
+            `).join('') || '<tr><td colspan="6">Nenhuma bandeira cadastrada.</td></tr>';
+        }
+
+        function editarBandeiraCartao(id) {
+            const b = bandeirasCartaoCache.find(x => x.id === id);
+            if (!b) return;
+            document.getElementById('bc-id').value = b.id;
+            document.getElementById('bc-descricao').value = b.descricao;
+            document.getElementById('bc-taxa-credito').value = b.taxa_credito;
+            document.getElementById('bc-taxa-debito').value = b.taxa_debito;
+            document.getElementById('bc-taxa-pix').value = b.taxa_pix;
+            document.getElementById('bc-botao').textContent = 'Salvar edição';
+            document.getElementById('bc-cancelar').style.display = 'inline-block';
+        }
+
+        function limparFormularioBandeiraCartao() {
+            document.getElementById('bc-id').value = '';
+            document.getElementById('bc-descricao').value = '';
+            document.getElementById('bc-taxa-credito').value = '';
+            document.getElementById('bc-taxa-debito').value = '';
+            document.getElementById('bc-taxa-pix').value = '';
+            document.getElementById('bc-botao').textContent = 'Cadastrar';
+            document.getElementById('bc-cancelar').style.display = 'none';
+        }
+
+        async function salvarBandeiraCartao() {
+            const id = document.getElementById('bc-id').value;
+            const dados = {
+                descricao: document.getElementById('bc-descricao').value,
+                taxa_credito: document.getElementById('bc-taxa-credito').value || 0,
+                taxa_debito: document.getElementById('bc-taxa-debito').value || 0,
+                taxa_pix: document.getElementById('bc-taxa-pix').value || 0,
+            };
+            const url = id ? `${base}/bandeiras-cartao/${id}` : `${base}/bandeiras-cartao`;
+            const resp = await fetch(url, { method: id ? 'PUT' : 'POST', headers: headersJson, body: JSON.stringify(dados) });
+            const resposta = await resp.json();
+            const msg = document.getElementById('msg-bandeiras-cartao');
+            if (!resp.ok) { msg.className = 'msg erro'; msg.textContent = resposta.message || JSON.stringify(resposta.errors); return; }
+            msg.className = 'msg ok'; msg.textContent = id ? 'Bandeira atualizada.' : 'Bandeira cadastrada.';
+            limparFormularioBandeiraCartao();
+            carregarBandeirasCartao();
+        }
+
+        async function alternarBandeiraCartao(id, ativo) {
+            await fetch(`${base}/bandeiras-cartao/${id}`, { method: 'PUT', headers: headersJson, body: JSON.stringify({ ativo }) });
+            carregarBandeirasCartao();
+        }
+
         /**
          * A DeltaPag autentica com um único Bearer token (gerado no painel
          * dela), mas cada chamada também exige um "seller id" na URL - por
@@ -6971,6 +7532,7 @@
         }
 
         carregarIndicadores();
+        inicializarMenuLateral();
     </script>
 </body>
 </html>

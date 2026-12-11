@@ -20,6 +20,8 @@ use App\Jobs\EnviarPedidoEnviadoJob;
 use App\Models\Empresa;
 use App\Support\ErroCertificado;
 use App\Models\DescontoPdv;
+use App\Models\FechamentoMensal;
+use App\Models\BandeiraCartao;
 use App\Models\FormaPagamento;
 use App\Models\Fornecedor;
 use App\Models\FreteRegra;
@@ -29,11 +31,15 @@ use App\Models\Grupo;
 use App\Models\InventarioSnapshot;
 use App\Models\ItemCompra;
 use App\Models\ItemVenda;
+use App\Models\LancamentoPlanoConta;
 use App\Models\PlanoContas;
 use App\Models\Produto;
 use App\Models\ProdutoVariacao;
+use App\Models\TransferenciaPlanoContas;
 use App\Models\User;
 use App\Models\Venda;
+use App\Services\Dashboard\PlanilhaProdutosEstoque;
+use App\Services\Pdv\CaixaService;
 use App\Services\Vendas\LancamentoVendaService;
 use App\Models\Vendedor;
 use Illuminate\Http\Request;
@@ -730,6 +736,10 @@ class DashboardController extends Controller
             'ativo' => $dados['ativo'] ?? true,
             'loja_virtual' => $dados['loja_virtual'] ?? true,
             'somente_loja_virtual' => $somenteLoja,
+            // estoque_atual NULL faz com que o incremento de uma compra confirmada vire
+            // NULL + quantidade = NULL no Postgres, "sumindo" a entrada silenciosamente -
+            // por isso todo produto nasce com estoque 0, nunca em branco.
+            'estoque_atual' => $dados['estoque_atual'] ?? 0,
         ]);
 
         return response()->json($produto, 201);
@@ -1661,17 +1671,56 @@ class DashboardController extends Controller
 
         return response()->json(
             ContaPagar::where('empresa_id', $empresaAtual->id)
-                ->with(['fornecedor', 'planoContas', 'banco'])
+                ->with(['fornecedor', 'atendente', 'vendedor', 'planoContas', 'banco'])
                 ->withSum('movimentos as valor_pago', 'valor')
                 ->orderBy('vencimento')
                 ->get()
         );
     }
 
-    public function criarContaPagar(Request $request, string $empresa)
+    /**
+     * Valida que a conta a pagar tem no máximo um beneficiário informado
+     * (fornecedor, atendente ou vendedor) e que ele pertence à empresa.
+     */
+    private function validarBeneficiarioContaPagar(array $dados, Empresa $empresaAtual): void
     {
+        $informados = array_filter([
+            $dados['fornecedor_id'] ?? null,
+            $dados['atendente_id'] ?? null,
+            $dados['vendedor_id'] ?? null,
+        ]);
+
+        abort_if(count($informados) > 1, 422, 'Escolha apenas um beneficiário: fornecedor, atendente ou vendedor.');
+
+        if (! empty($dados['fornecedor_id'])) {
+            Fornecedor::where('empresa_id', $empresaAtual->id)->findOrFail($dados['fornecedor_id']);
+        }
+
+        if (! empty($dados['atendente_id'])) {
+            Atendente::where('empresa_id', $empresaAtual->id)->findOrFail($dados['atendente_id']);
+        }
+
+        if (! empty($dados['vendedor_id'])) {
+            Vendedor::where('empresa_id', $empresaAtual->id)->findOrFail($dados['vendedor_id']);
+        }
+    }
+
+    /**
+     * Edita uma conta a pagar ainda não paga (ou paga parcialmente) - corrige
+     * valor/vencimento/categoria lançados errado. Não pode deixar o valor
+     * menor que o que já foi pago, nem editar uma conta já totalmente quitada
+     * (desfaça o pagamento antes, se precisar corrigir essa).
+     */
+    public function atualizarContaPagar(Request $request, string $empresa, int $contaId)
+    {
+        $conta = ContaPagar::findOrFail($contaId);
+
+        abort_if($conta->status === 'pago', 422, 'Esta conta já está paga - desfaça o pagamento antes de editar.');
+
         $dados = $request->validate([
             'fornecedor_id' => ['nullable', 'integer'],
+            'atendente_id' => ['nullable', 'integer'],
+            'vendedor_id' => ['nullable', 'integer'],
             'historico' => ['nullable', 'string', 'max:255'],
             'plano_conta_id' => ['nullable', 'integer'],
             'valor' => ['required', 'numeric', 'min:0'],
@@ -1679,10 +1728,89 @@ class DashboardController extends Controller
         ]);
 
         $empresaAtual = $request->attributes->get('empresaAtual');
+        $this->validarBeneficiarioContaPagar($dados, $empresaAtual);
 
-        $conta = ContaPagar::create($dados + ['empresa_id' => $empresaAtual->id, 'status' => 'em_aberto']);
+        $jaPago = (float) $conta->movimentos()->sum('valor');
+        abort_if($dados['valor'] < $jaPago, 422, 'O valor não pode ser menor que o já pago (R$ '.number_format($jaPago, 2, ',', '.').').');
 
-        return response()->json($conta, 201);
+        $conta->update([
+            ...$dados,
+            'fornecedor_id' => $dados['fornecedor_id'] ?? null,
+            'atendente_id' => $dados['atendente_id'] ?? null,
+            'vendedor_id' => $dados['vendedor_id'] ?? null,
+        ]);
+
+        return response()->json($conta->fresh(['fornecedor', 'planoContas', 'banco']));
+    }
+
+    /**
+     * Lança a conta a pagar e, se pedido, replica (ex.: conta anual lançada em
+     * 12 parcelas mensais de uma vez, em vez de cadastrar uma por uma) - ver
+     * replicarVencimentos().
+     */
+    public function criarContaPagar(Request $request, string $empresa)
+    {
+        $dados = $request->validate([
+            'fornecedor_id' => ['nullable', 'integer'],
+            'atendente_id' => ['nullable', 'integer'],
+            'vendedor_id' => ['nullable', 'integer'],
+            'historico' => ['nullable', 'string', 'max:255'],
+            'plano_conta_id' => ['nullable', 'integer'],
+            'valor' => ['required', 'numeric', 'min:0'],
+            'vencimento' => ['required', 'date'],
+            'repetir_quantidade' => ['nullable', 'integer', 'min:1', 'max:60'],
+            'repetir_intervalo' => ['nullable', 'in:mensal,anual'],
+        ]);
+
+        $empresaAtual = $request->attributes->get('empresaAtual');
+        $this->validarBeneficiarioContaPagar($dados, $empresaAtual);
+
+        $quantidade = $dados['repetir_quantidade'] ?? 1;
+        $intervalo = $dados['repetir_intervalo'] ?? 'mensal';
+        $base = collect($dados)->except(['repetir_quantidade', 'repetir_intervalo'])->all();
+
+        $contas = DB::transaction(fn () => $this->replicarVencimentos($quantidade, $intervalo, $base['vencimento'])
+            ->map(fn (string $vencimento, int $indice) => ContaPagar::create([
+                ...$base,
+                'empresa_id' => $empresaAtual->id,
+                'status' => 'em_aberto',
+                'vencimento' => $vencimento,
+                'historico' => $this->historicoComParcela($base['historico'] ?? null, $indice, $quantidade),
+            ])));
+
+        return response()->json($quantidade > 1 ? $contas->values() : $contas->first(), 201);
+    }
+
+    /**
+     * Gera as datas de vencimento de uma conta replicada: a primeira é a
+     * informada, as seguintes somam 1 mês ou 1 ano (conforme o intervalo) -
+     * ex.: uma conta anual lançada em 12x mensais, ou um aluguel anual
+     * repetido por 3 anos. Com quantidade 1 (sem repetição), devolve só a
+     * data original.
+     *
+     * @return \Illuminate\Support\Collection<int, string>
+     */
+    private function replicarVencimentos(int $quantidade, string $intervalo, string $vencimentoInicial): \Illuminate\Support\Collection
+    {
+        $data = \Carbon\Carbon::parse($vencimentoInicial);
+
+        // NoOverflow: dia 31 + 1 mês cai no último dia de fevereiro, em vez de
+        // estourar pra março (comportamento padrão do addMonths).
+        return collect(range(0, $quantidade - 1))->map(fn (int $i) => $i === 0
+            ? $data->toDateString()
+            : $data->copy()->{$intervalo === 'anual' ? 'addYearsNoOverflow' : 'addMonthsNoOverflow'}($i)->toDateString());
+    }
+
+    /** "Compra de insumos" → "Compra de insumos (parcela 2/12)" - só quando há mais de uma parcela. */
+    private function historicoComParcela(?string $historico, int $indice, int $quantidade): ?string
+    {
+        if ($quantidade <= 1) {
+            return $historico;
+        }
+
+        $sufixo = "(parcela ".($indice + 1)."/{$quantidade})";
+
+        return $historico ? "{$historico} {$sufixo}" : $sufixo;
     }
 
     /**
@@ -1881,8 +2009,13 @@ class DashboardController extends Controller
         );
     }
 
-    public function criarContaReceber(Request $request, string $empresa)
+    /** Espelho de atualizarContaPagar. */
+    public function atualizarContaReceber(Request $request, string $empresa, int $contaId)
     {
+        $conta = ContaReceber::findOrFail($contaId);
+
+        abort_if($conta->status === 'pago', 422, 'Esta conta já foi recebida - desfaça o recebimento antes de editar.');
+
         $dados = $request->validate([
             'cliente_id' => ['nullable', 'integer'],
             'historico' => ['nullable', 'string', 'max:255'],
@@ -1891,11 +2024,42 @@ class DashboardController extends Controller
             'vencimento' => ['required', 'date'],
         ]);
 
+        $jaRecebido = (float) $conta->movimentos()->sum('valor');
+        abort_if($dados['valor'] < $jaRecebido, 422, 'O valor não pode ser menor que o já recebido (R$ '.number_format($jaRecebido, 2, ',', '.').').');
+
+        $conta->update($dados);
+
+        return response()->json($conta->fresh(['cliente', 'planoContas', 'banco']));
+    }
+
+    /** Espelho de criarContaPagar - mesma opção de replicar em parcelas (ver replicarVencimentos). */
+    public function criarContaReceber(Request $request, string $empresa)
+    {
+        $dados = $request->validate([
+            'cliente_id' => ['nullable', 'integer'],
+            'historico' => ['nullable', 'string', 'max:255'],
+            'plano_conta_id' => ['nullable', 'integer'],
+            'valor' => ['required', 'numeric', 'min:0'],
+            'vencimento' => ['required', 'date'],
+            'repetir_quantidade' => ['nullable', 'integer', 'min:1', 'max:60'],
+            'repetir_intervalo' => ['nullable', 'in:mensal,anual'],
+        ]);
+
         $empresaAtual = $request->attributes->get('empresaAtual');
+        $quantidade = $dados['repetir_quantidade'] ?? 1;
+        $intervalo = $dados['repetir_intervalo'] ?? 'mensal';
+        $base = collect($dados)->except(['repetir_quantidade', 'repetir_intervalo'])->all();
 
-        $conta = ContaReceber::create($dados + ['empresa_id' => $empresaAtual->id, 'status' => 'em_aberto']);
+        $contas = DB::transaction(fn () => $this->replicarVencimentos($quantidade, $intervalo, $base['vencimento'])
+            ->map(fn (string $vencimento, int $indice) => ContaReceber::create([
+                ...$base,
+                'empresa_id' => $empresaAtual->id,
+                'status' => 'em_aberto',
+                'vencimento' => $vencimento,
+                'historico' => $this->historicoComParcela($base['historico'] ?? null, $indice, $quantidade),
+            ])));
 
-        return response()->json($conta, 201);
+        return response()->json($quantidade > 1 ? $contas->values() : $contas->first(), 201);
     }
 
     /** Espelho de marcarContaPagarPaga: banco opcional (cai no Caixa (dinheiro) da empresa) e aceita recebimento parcial. */
@@ -1903,6 +2067,7 @@ class DashboardController extends Controller
     {
         $dados = $request->validate([
             'banco_id' => ['nullable', 'integer'],
+            'forma_pagamento_id' => ['required', 'integer', 'exists:formas_pagamento,id'],
             'valor' => ['nullable', 'numeric', 'min:0.01'],
         ]);
         $empresaAtual = $request->attributes->get('empresaAtual');
@@ -1924,6 +2089,7 @@ class DashboardController extends Controller
             GravaBanco::create([
                 'empresa_id' => $empresaAtual->id,
                 'banco_id' => $bancoId,
+                'forma_pagamento_id' => $dados['forma_pagamento_id'],
                 'conta_receber_id' => $conta->id,
                 'data_movimento' => now()->toDateString(),
                 'tipo' => 'credito',
@@ -2040,7 +2206,9 @@ class DashboardController extends Controller
         $dados = $request->validate([
             'codigo' => ['nullable', 'string', 'max:50'],
             'nome' => ['required', 'string', 'max:255'],
-            'tipo' => ['required', 'in:receita,despesa'],
+            'tipo' => ['required', 'in:receita,despesa,resultado'],
+            // Só usado em tipo=resultado: % do resultado do fechamento mensal que vai pra essa conta.
+            'percentual' => ['nullable', 'numeric', 'min:0', 'max:100'],
         ]);
 
         $empresaAtual = $request->attributes->get('empresaAtual');
@@ -2056,7 +2224,8 @@ class DashboardController extends Controller
         $dados = $request->validate([
             'codigo' => ['nullable', 'string', 'max:50'],
             'nome' => ['sometimes', 'string', 'max:255'],
-            'tipo' => ['sometimes', 'in:receita,despesa'],
+            'tipo' => ['sometimes', 'in:receita,despesa,resultado'],
+            'percentual' => ['nullable', 'numeric', 'min:0', 'max:100'],
             'ativo' => ['sometimes', 'boolean'],
         ]);
 
@@ -2088,7 +2257,9 @@ class DashboardController extends Controller
         $planos = PlanoContas::where('empresa_id', $empresaAtual->id)->orderBy('codigo')->get();
 
         $relatorio = $planos->map(function (PlanoContas $plano) use ($periodo, $dados) {
-            $query = $plano->tipo === 'despesa'
+            // "resultado" (distribuição do lucro do mês) também sai como ContaPagar - é
+            // dinheiro saindo da empresa, igual despesa, só que fora do DRE operacional.
+            $query = $plano->tipo !== 'receita'
                 ? ContaPagar::where('plano_conta_id', $plano->id)
                 : ContaReceber::where('plano_conta_id', $plano->id);
 
@@ -2130,6 +2301,19 @@ class DashboardController extends Controller
 
         $empresaAtual = $request->attributes->get('empresaAtual');
 
+        return response()->json($this->calcularResultadoPeriodo($dados, $empresaAtual));
+    }
+
+    /**
+     * Núcleo do DRE simples, reaproveitado pelo relatório e pelo fechamento mensal.
+     * Receita = faturamento bruto (venda cheia, antes de custo/desconto) e despesa =
+     * TODAS as contas tipo "despesa" (inclusive 001.015 desconto, 001.016 consumo
+     * interno, 001.017 cortesia e 001.018 pagamentos a fornecedores) - regime de caixa
+     * simples: tudo que entra bruto, menos tudo que sai. O líquido (venda - custo -
+     * desconto, por produto/serviço) também vem calculado, só pra referência.
+     */
+    private function calcularResultadoPeriodo(array $dados, Empresa $empresaAtual): array
+    {
         $canal = $this->canalFiltro($dados);
 
         $lancamentos = \App\Models\LancamentoPlanoConta::query()
@@ -2138,29 +2322,27 @@ class DashboardController extends Controller
             ->when($dados['data_fim'] ?? null, fn ($q, $d) => $q->where('data', '<=', $d));
 
         $porOrigem = (clone $lancamentos)->selectRaw('origem, sum(valor) as total')->groupBy('origem')->pluck('total', 'origem');
-        $receitaProdutos = round((float) ($porOrigem['receita_produtos'] ?? 0), 2);
-        $receitaServicos = round((float) ($porOrigem['receita_servicos'] ?? 0), 2);
-        $descontos = round((float) ($porOrigem['desconto'] ?? 0), 2);
-        $consumoInterno = round((float) ($porOrigem['consumo_interno'] ?? 0), 2);
-        $cortesia = round((float) ($porOrigem['cortesia'] ?? 0), 2);
+        $receitaProdutosLiquida = round((float) ($porOrigem['receita_produtos'] ?? 0), 2);
+        $receitaServicosLiquida = round((float) ($porOrigem['receita_servicos'] ?? 0), 2);
 
-        // Memo: faturamento bruto e custo só das vendas com receita (consumo interno/cortesia ficam de fora).
-        $itens = \App\Models\ItemVenda::whereIn('venda_id', (clone $lancamentos)->whereIn('origem', ['receita_produtos', 'receita_servicos'])->select('venda_id'));
-        $faturamentoBruto = round((float) (clone $itens)->sum('valor_total'), 2);
-        $custoTotal = round((float) (clone $itens)->sum('custo_total'), 2);
+        // Bruto (venda cheia, sem custo/desconto) por categoria, a partir dos itens das
+        // vendas com receita no período. Lançamentos sem venda vinculada (ex.: registros
+        // de teste/migração antigos) caem de volta no valor líquido, na falta de itens.
+        $itensComReceita = \App\Models\ItemVenda::whereIn('venda_id', (clone $lancamentos)->whereIn('origem', ['receita_produtos', 'receita_servicos'])->select('venda_id'));
+        $brutoProdutos = round((float) (clone $itensComReceita)->whereNull('agenda_visitacao_id')->sum('valor_total'), 2);
+        $brutoServicos = round((float) (clone $itensComReceita)->whereNotNull('agenda_visitacao_id')->sum('valor_total'), 2);
+        $custoTotal = round((float) (clone $itensComReceita)->sum('custo_total'), 2);
+        $receitaProdutos = $brutoProdutos ?: $receitaProdutosLiquida;
+        $receitaServicos = $brutoServicos ?: $receitaServicosLiquida;
 
-        // Outras despesas: contas a pagar do período + lançamentos automáticos (ex.: consumo
-        // interno), exceto 001.015 (já deduzida da receita).
-        $lancadoPorConta = (clone $lancamentos)->where('origem', '!=', 'desconto')
-            ->selectRaw('plano_conta_id, sum(valor) as total')->groupBy('plano_conta_id')->pluck('total', 'plano_conta_id');
+        // Despesas: contas a pagar do período + todos os lançamentos automáticos da
+        // conta (desconto, consumo interno, cortesia, entrada de notas/pagamentos a
+        // fornecedores) - nada fica de fora, já que a receita acima é bruta, não líquida.
+        $lancadoPorConta = (clone $lancamentos)->selectRaw('plano_conta_id, sum(valor) as total')
+            ->groupBy('plano_conta_id')->pluck('total', 'plano_conta_id');
 
         $despesas = PlanoContas::where('empresa_id', $empresaAtual->id)
             ->where('tipo', 'despesa')
-            ->whereNotIn('codigo', [
-                LancamentoVendaService::CONTA_DESCONTOS['codigo'],
-                LancamentoVendaService::CONTA_CONSUMO_INTERNO['codigo'],
-                LancamentoVendaService::CONTA_CORTESIA['codigo'],
-            ])
             ->orderBy('codigo')
             ->get()
             ->map(fn (PlanoContas $p) => [
@@ -2174,49 +2356,277 @@ class DashboardController extends Controller
             ->filter(fn (array $linha) => $linha['total'] != 0)
             ->values();
 
-        // 001.016 e 001.017 vêm dos lançamentos de consumo interno e cortesia (custo dos
-        // itens), separados, não de contas a pagar.
-        if ($consumoInterno != 0) {
-            $despesas = $despesas->push([
-                'codigo' => LancamentoVendaService::CONTA_CONSUMO_INTERNO['codigo'],
-                'nome' => LancamentoVendaService::CONTA_CONSUMO_INTERNO['nome'],
-                'total' => $consumoInterno,
-            ]);
-        }
-        if ($cortesia != 0) {
-            $despesas = $despesas->push([
-                'codigo' => LancamentoVendaService::CONTA_CORTESIA['codigo'],
-                'nome' => LancamentoVendaService::CONTA_CORTESIA['nome'],
-                'total' => $cortesia,
-            ]);
-        }
-        $despesas = $despesas->sortBy('codigo')->values();
-
         $totalReceitas = round($receitaProdutos + $receitaServicos, 2);
         $totalDespesas = round((float) $despesas->sum('total'), 2);
 
-        // Receitas separadas por canal (balcão x loja online), dentro do filtro escolhido.
-        $porCanal = (clone $lancamentos)
-            ->join('vendas', 'vendas.id', '=', 'lancamentos_plano_contas.venda_id')
-            ->whereIn('lancamentos_plano_contas.origem', ['receita_produtos', 'receita_servicos'])
-            ->selectRaw('vendas.canal as canal, sum(lancamentos_plano_contas.valor) as total')
+        // Receitas brutas separadas por canal (balcão x loja online), dentro do filtro escolhido.
+        $porCanal = (clone $itensComReceita)
+            ->join('vendas', 'vendas.id', '=', 'itens_venda.venda_id')
+            ->selectRaw('vendas.canal as canal, sum(itens_venda.valor_total) as total')
             ->groupBy('vendas.canal')
             ->pluck('total', 'canal');
 
-        return response()->json([
+        return [
             'por_canal' => ['pdv' => round((float) ($porCanal['pdv'] ?? 0), 2), 'site' => round((float) ($porCanal['site'] ?? 0), 2)],
             'receita_produtos' => $receitaProdutos,
+            'receita_produtos_liquida' => $receitaProdutosLiquida,
             'receita_servicos' => $receitaServicos,
+            'receita_servicos_liquida' => $receitaServicosLiquida,
             'total_receitas' => $totalReceitas,
             'despesas' => $despesas,
             'total_despesas' => $totalDespesas,
             'resultado' => round($totalReceitas - $totalDespesas, 2),
             'memo' => [
-                'faturamento_bruto' => $faturamentoBruto,
                 'custo_total' => $custoTotal,
-                'descontos_concedidos' => $descontos,
             ],
+        ];
+    }
+
+    /**
+     * Pré-visualização do fechamento mensal: resultado do período (mesmo cálculo do DRE) +
+     * como ele seria distribuído entre as contas tipo='resultado' ativas, sem gravar nada.
+     * Também avisa se o período já foi fechado antes.
+     */
+    public function fechamentoMensalPreview(Request $request, string $empresa)
+    {
+        $dados = $request->validate([
+            'data_inicio' => ['required', 'date'],
+            'data_fim' => ['required', 'date', 'after_or_equal:data_inicio'],
         ]);
+
+        $empresaAtual = $request->attributes->get('empresaAtual');
+        $resultado = $this->calcularResultadoPeriodo($dados, $empresaAtual);
+
+        return response()->json([
+            'receita_produtos' => $resultado['receita_produtos'],
+            'receita_produtos_liquida' => $resultado['receita_produtos_liquida'],
+            'receita_servicos' => $resultado['receita_servicos'],
+            'receita_servicos_liquida' => $resultado['receita_servicos_liquida'],
+            'total_receitas' => $resultado['total_receitas'],
+            'despesas' => $resultado['despesas'],
+            'total_despesas' => $resultado['total_despesas'],
+            'resultado' => $resultado['resultado'],
+            'memo' => $resultado['memo'],
+            'distribuicao' => $this->distribuicaoResultado($empresaAtual, (float) $resultado['resultado']),
+            'prejuizo' => $this->prejuizoResultado($empresaAtual, (float) $resultado['resultado']),
+            'ja_fechado' => $this->periodoJaFechado($empresaAtual, $dados['data_inicio'], $dados['data_fim']),
+        ]);
+    }
+
+    /**
+     * Confirma o fechamento mensal: grava o resultado apurado e, se positivo, lança uma
+     * conta a pagar "em_aberto" por conta tipo='resultado' ativa, proporcional ao percentual
+     * de cada uma. Bloqueia fechar de novo um período que já tenha fechamento sobreposto.
+     */
+    public function fechamentoMensalConfirmar(Request $request, string $empresa)
+    {
+        $this->exigirAdmin($request);
+
+        $dados = $request->validate([
+            'data_inicio' => ['required', 'date'],
+            'data_fim' => ['required', 'date', 'after_or_equal:data_inicio'],
+        ]);
+
+        $empresaAtual = $request->attributes->get('empresaAtual');
+
+        abort_if(
+            $this->periodoJaFechado($empresaAtual, $dados['data_inicio'], $dados['data_fim']),
+            422,
+            'Já existe um fechamento mensal para um período que se sobrepõe a este.'
+        );
+
+        $resultadoPeriodo = $this->calcularResultadoPeriodo($dados, $empresaAtual);
+        $distribuicao = $this->distribuicaoResultado($empresaAtual, (float) $resultadoPeriodo['resultado']);
+        $prejuizo = $this->prejuizoResultado($empresaAtual, (float) $resultadoPeriodo['resultado']);
+
+        $fechamento = DB::transaction(function () use ($dados, $empresaAtual, $resultadoPeriodo, $distribuicao, $prejuizo, $request) {
+            $fechamento = FechamentoMensal::create([
+                'empresa_id' => $empresaAtual->id,
+                'usuario_id' => $request->user()->id,
+                'data_inicio' => $dados['data_inicio'],
+                'data_fim' => $dados['data_fim'],
+                'total_receitas' => $resultadoPeriodo['total_receitas'],
+                'total_despesas' => $resultadoPeriodo['total_despesas'],
+                'resultado' => $resultadoPeriodo['resultado'],
+            ]);
+
+            foreach ($distribuicao as $linha) {
+                if ($linha['valor'] <= 0) {
+                    continue;
+                }
+
+                ContaPagar::create([
+                    'empresa_id' => $empresaAtual->id,
+                    'plano_conta_id' => $linha['plano_conta_id'],
+                    'fechamento_mensal_id' => $fechamento->id,
+                    'historico' => "Distribuição do resultado de {$dados['data_inicio']} a {$dados['data_fim']}",
+                    'valor' => $linha['valor'],
+                    'vencimento' => $dados['data_fim'],
+                    'status' => 'em_aberto',
+                ]);
+            }
+
+            if ($prejuizo !== null) {
+                ContaReceber::create([
+                    'empresa_id' => $empresaAtual->id,
+                    'plano_conta_id' => $prejuizo['plano_conta_id'],
+                    'fechamento_mensal_id' => $fechamento->id,
+                    'historico' => "Prejuízo do resultado de {$dados['data_inicio']} a {$dados['data_fim']}",
+                    'valor' => $prejuizo['valor'],
+                    'vencimento' => $dados['data_fim'],
+                    'status' => 'em_aberto',
+                ]);
+            }
+
+            return $fechamento;
+        });
+
+        return response()->json([
+            'fechamento' => $fechamento,
+            'distribuicao' => $distribuicao,
+            'prejuizo' => $prejuizo,
+        ], 201);
+    }
+
+    /** Histórico de fechamentos mensais já confirmados, mais recentes primeiro. */
+    public function fechamentosMensais(Request $request, string $empresa)
+    {
+        $empresaAtual = $request->attributes->get('empresaAtual');
+
+        return response()->json(
+            FechamentoMensal::where('empresa_id', $empresaAtual->id)
+                ->with('usuario:id,name')
+                ->orderByDesc('data_fim')
+                ->get()
+        );
+    }
+
+    /**
+     * Transfere um valor de uma conta do plano de contas para outra, com histórico.
+     * Gera dois lançamentos em lancamentos_plano_contas (saída na origem, entrada no
+     * destino), ligados à transferência - não move saldo de caixa/banco, é só
+     * reclassificação contábil (aparece no balancete por conta).
+     */
+    public function transferenciaPlanoContasCriar(Request $request, string $empresa)
+    {
+        $this->exigirAdmin($request);
+
+        $dados = $request->validate([
+            'plano_conta_origem_id' => ['required', 'integer', 'different:plano_conta_destino_id', 'exists:plano_contas,id'],
+            'plano_conta_destino_id' => ['required', 'integer', 'exists:plano_contas,id'],
+            'valor' => ['required', 'numeric', 'gt:0'],
+            'data' => ['required', 'date'],
+            'historico' => ['required', 'string', 'max:255'],
+        ]);
+
+        $empresaAtual = $request->attributes->get('empresaAtual');
+
+        $contaOrigem = PlanoContas::where('empresa_id', $empresaAtual->id)->findOrFail($dados['plano_conta_origem_id']);
+        $contaDestino = PlanoContas::where('empresa_id', $empresaAtual->id)->findOrFail($dados['plano_conta_destino_id']);
+
+        $transferencia = DB::transaction(function () use ($dados, $empresaAtual, $request, $contaOrigem, $contaDestino) {
+            $transferencia = TransferenciaPlanoContas::create([
+                'empresa_id' => $empresaAtual->id,
+                'usuario_id' => $request->user()->id,
+                'plano_conta_origem_id' => $contaOrigem->id,
+                'plano_conta_destino_id' => $contaDestino->id,
+                'valor' => $dados['valor'],
+                'data' => $dados['data'],
+                'historico' => $dados['historico'],
+            ]);
+
+            $base = [
+                'empresa_id' => $empresaAtual->id,
+                'transferencia_id' => $transferencia->id,
+                'origem' => 'transferencia',
+                'data' => $dados['data'],
+            ];
+
+            LancamentoPlanoConta::create($base + [
+                'plano_conta_id' => $contaOrigem->id,
+                'valor' => -$dados['valor'],
+                'historico' => "Transferência para {$contaDestino->codigo} - {$contaDestino->nome}: {$dados['historico']}",
+            ]);
+
+            LancamentoPlanoConta::create($base + [
+                'plano_conta_id' => $contaDestino->id,
+                'valor' => $dados['valor'],
+                'historico' => "Transferência de {$contaOrigem->codigo} - {$contaOrigem->nome}: {$dados['historico']}",
+            ]);
+
+            return $transferencia;
+        });
+
+        return response()->json($transferencia->load('usuario:id,name', 'planoContaOrigem', 'planoContaDestino'), 201);
+    }
+
+    /** Histórico de transferências entre contas do plano de contas, mais recentes primeiro. */
+    public function transferenciasPlanoContas(Request $request, string $empresa)
+    {
+        $empresaAtual = $request->attributes->get('empresaAtual');
+
+        return response()->json(
+            TransferenciaPlanoContas::where('empresa_id', $empresaAtual->id)
+                ->with(['usuario:id,name', 'planoContaOrigem', 'planoContaDestino'])
+                ->orderByDesc('data')
+                ->orderByDesc('id')
+                ->get()
+        );
+    }
+
+    /** Quanto cada conta tipo='resultado' ativa recebe, proporcional ao seu percentual (só se resultado > 0). */
+    private function distribuicaoResultado(Empresa $empresaAtual, float $resultado): array
+    {
+        $contas = PlanoContas::where('empresa_id', $empresaAtual->id)
+            ->where('tipo', 'resultado')
+            ->where('ativo', true)
+            ->orderBy('codigo')
+            ->get();
+
+        return $contas->map(fn (PlanoContas $c) => [
+            'plano_conta_id' => $c->id,
+            'codigo' => $c->codigo,
+            'nome' => $c->nome,
+            'percentual' => (float) $c->percentual,
+            'valor' => $resultado > 0 ? round($resultado * (float) $c->percentual / 100, 2) : 0.0,
+        ])->values()->all();
+    }
+
+    /**
+     * Quando o resultado do período é negativo (prejuízo), ele é debitado na conta
+     * 003.004 (RESULTADO FINAL) - uma conta a receber em aberto nesse valor. Se a conta
+     * não existir ou o resultado não for negativo, não há nada a lançar.
+     */
+    private function prejuizoResultado(Empresa $empresaAtual, float $resultado): ?array
+    {
+        if ($resultado >= 0) {
+            return null;
+        }
+
+        $conta = PlanoContas::where('empresa_id', $empresaAtual->id)
+            ->where('tipo', 'resultado')
+            ->where('codigo', '003.004')
+            ->first();
+
+        if (! $conta) {
+            return null;
+        }
+
+        return [
+            'plano_conta_id' => $conta->id,
+            'codigo' => $conta->codigo,
+            'nome' => $conta->nome,
+            'valor' => round(abs($resultado), 2),
+        ];
+    }
+
+    /** Já existe fechamento mensal cujo período se sobrepõe ao informado? */
+    private function periodoJaFechado(Empresa $empresaAtual, string $dataInicio, string $dataFim): bool
+    {
+        return FechamentoMensal::where('empresa_id', $empresaAtual->id)
+            ->where('data_inicio', '<=', $dataFim)
+            ->where('data_fim', '>=', $dataInicio)
+            ->exists();
     }
 
     /**
@@ -2240,16 +2650,25 @@ class DashboardController extends Controller
         $planos = PlanoContas::where('empresa_id', $empresaAtual->id)->orderBy('codigo')->get();
 
         $linhas = $planos->map(function (PlanoContas $plano) use ($periodo, $dados) {
-            $query = $plano->tipo === 'despesa'
-                ? ContaPagar::where('plano_conta_id', $plano->id)
-                : ContaReceber::where('plano_conta_id', $plano->id);
+            // "resultado" (distribuição do lucro do mês) também sai como ContaPagar - é
+            // dinheiro saindo da empresa, igual despesa, só que fora do DRE operacional.
+            // Quando o período dá prejuízo, a conta 003.004 recebe em vez de pagar (ver
+            // prejuizoResultado()), por isso soma ContaPagar e subtrai ContaReceber nela.
+            $totalPagar = $plano->tipo !== 'receita'
+                ? (float) $periodo(ContaPagar::where('plano_conta_id', $plano->id))->sum('valor')
+                : 0.0;
+            $totalReceber = $plano->tipo !== 'despesa'
+                ? (float) $periodo(ContaReceber::where('plano_conta_id', $plano->id))->sum('valor')
+                : 0.0;
 
             $lancado = \App\Models\LancamentoPlanoConta::where('plano_conta_id', $plano->id)
                 ->when($dados['data_inicio'] ?? null, fn ($q, $d) => $q->where('data', '>=', $d))
                 ->when($dados['data_fim'] ?? null, fn ($q, $d) => $q->where('data', '<=', $d))
                 ->sum('valor');
 
-            $total = round((float) $periodo($query)->sum('valor') + (float) $lancado, 2);
+            $total = $plano->tipo === 'resultado'
+                ? round($totalPagar - $totalReceber + (float) $lancado, 2)
+                : round($totalPagar + $totalReceber + (float) $lancado, 2);
 
             return [
                 'codigo' => $plano->codigo,
@@ -2261,8 +2680,13 @@ class DashboardController extends Controller
 
         $receitas = $linhas->where('tipo', 'receita')->values();
         $despesas = $linhas->where('tipo', 'despesa')->values();
+        // "Resultado" (distribuição do lucro - contas RESULTADO JUNIOR/EDUARDO/FUNDO DE CAIXA)
+        // fica numa seção própria no balancete: é dinheiro que saiu, mas não é despesa
+        // operacional, então não entra na soma de despesas nem no resultado do DRE.
+        $distribuicaoResultado = $linhas->where('tipo', 'resultado')->values();
         $totalReceitas = round((float) $receitas->sum('total'), 2);
         $totalDespesas = round((float) $despesas->sum('total'), 2);
+        $totalDistribuicaoResultado = round((float) $distribuicaoResultado->sum('total'), 2);
 
         return view('dashboard.balancete', [
             'empresaNome' => $empresaAtual?->nome_fantasia ?? $empresaAtual?->razao_social ?? $empresa,
@@ -2271,8 +2695,10 @@ class DashboardController extends Controller
             'dataFim' => $dados['data_fim'] ?? null,
             'receitas' => $receitas,
             'despesas' => $despesas,
+            'distribuicaoResultado' => $distribuicaoResultado,
             'totalReceitas' => $totalReceitas,
             'totalDespesas' => $totalDespesas,
+            'totalDistribuicaoResultado' => $totalDistribuicaoResultado,
             'resultado' => round($totalReceitas - $totalDespesas, 2),
         ]);
     }
@@ -2404,6 +2830,37 @@ class DashboardController extends Controller
                 ];
             })(),
         ]);
+    }
+
+    /**
+     * Vendas pagas de um dia (ou período), agrupadas por espécie (forma de
+     * pagamento): quantidade e valor total por forma, mais cortesia/consumo
+     * interno à parte (informativo). Usa o mesmo agrupamento do resumo de
+     * turno de caixa, só que por data calendário em vez de por turno.
+     */
+    public function relatorioVendasPorEspecie(Request $request, string $empresa, CaixaService $caixaService)
+    {
+        $dados = $request->validate([
+            'data_inicio' => ['nullable', 'date'],
+            'data_fim' => ['nullable', 'date'],
+            'canal' => ['nullable', 'in:todos,pdv,site'],
+        ]);
+
+        $empresaAtual = $request->attributes->get('empresaAtual');
+        $fuso = 'America/Sao_Paulo';
+        $hoje = now($fuso)->toDateString();
+
+        $dataInicio = $dados['data_inicio'] ?? $hoje;
+        $dataFim = $dados['data_fim'] ?? $dataInicio;
+
+        $resumo = $caixaService->vendasPorEspecieNoPeriodo(
+            $empresaAtual->id, $dataInicio, $dataFim, $this->canalFiltro($dados)
+        );
+
+        return response()->json([
+            'data_inicio' => $dataInicio,
+            'data_fim' => $dataFim,
+        ] + $resumo);
     }
 
     /** Itens vendidos no período: uma linha por item de venda (produto/variação, quantidade e valores). */
@@ -2792,6 +3249,16 @@ class DashboardController extends Controller
                 'saldo' => round((float) $linhas->sum('saldo'), 3),
             ],
         ]);
+    }
+
+    /** Exporta para .xlsx o relatório de produtos: código, descrição, quantidade, custo e venda (com totais). */
+    public function exportarRelatorioProdutos(Request $request, string $empresa)
+    {
+        $empresaAtual = $request->attributes->get('empresaAtual');
+
+        $caminho = (new PlanilhaProdutosEstoque)->exportar($empresaAtual->id);
+
+        return \Illuminate\Support\Facades\Response::download($caminho, 'relatorio-produtos.xlsx')->deleteFileAfterSend();
     }
 
     /** Ranking de produtos por quantidade vendida no período. */
@@ -3340,6 +3807,54 @@ class DashboardController extends Controller
         $forma->update($dados);
 
         return response()->json($forma->fresh());
+    }
+
+    // ---- Bandeiras de cartão (taxas da maquininha, deduzidas na venda do PDV) ----
+
+    public function bandeirasCartao(Request $request, string $empresa)
+    {
+        $empresaAtual = $request->attributes->get('empresaAtual');
+
+        return response()->json(
+            BandeiraCartao::where('empresa_id', $empresaAtual->id)->orderBy('descricao')->get()
+        );
+    }
+
+    public function criarBandeiraCartao(Request $request, string $empresa)
+    {
+        $this->exigirGerente($request);
+
+        $dados = $request->validate([
+            'descricao' => ['required', 'string', 'max:255'],
+            'taxa_credito' => ['required', 'numeric', 'min:0', 'max:100'],
+            'taxa_debito' => ['required', 'numeric', 'min:0', 'max:100'],
+            'taxa_pix' => ['required', 'numeric', 'min:0', 'max:100'],
+        ]);
+
+        $empresaAtual = $request->attributes->get('empresaAtual');
+
+        $bandeira = BandeiraCartao::create($dados + ['empresa_id' => $empresaAtual->id, 'ativo' => true]);
+
+        return response()->json($bandeira, 201);
+    }
+
+    public function atualizarBandeiraCartao(Request $request, string $empresa, int $bandeiraId)
+    {
+        $this->exigirGerente($request);
+
+        $bandeira = BandeiraCartao::findOrFail($bandeiraId);
+
+        $dados = $request->validate([
+            'descricao' => ['sometimes', 'string', 'max:255'],
+            'taxa_credito' => ['sometimes', 'numeric', 'min:0', 'max:100'],
+            'taxa_debito' => ['sometimes', 'numeric', 'min:0', 'max:100'],
+            'taxa_pix' => ['sometimes', 'numeric', 'min:0', 'max:100'],
+            'ativo' => ['sometimes', 'boolean'],
+        ]);
+
+        $bandeira->update($dados);
+
+        return response()->json($bandeira->fresh());
     }
 
     // ---- Cupons de desconto (loja pública) ----
