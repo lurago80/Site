@@ -1782,6 +1782,69 @@ class DashboardController extends Controller
     }
 
     /**
+     * Relatório de contas a pagar organizado por vencimento - para enxergar o
+     * fluxo de caixa futuro (o que vence em cada período), diferente da lista
+     * de contasPagar() que só mostra o que está em aberto hoje.
+     */
+    public function relatorioContasPagar(Request $request, string $empresa)
+    {
+        $dados = $request->validate([
+            'data_inicio' => ['nullable', 'date'],
+            'data_fim' => ['nullable', 'date'],
+            'status' => ['nullable', 'in:em_aberto,atrasado,parcial,pago'],
+            'plano_conta_id' => ['nullable', 'integer'],
+        ]);
+
+        $empresaAtual = $request->attributes->get('empresaAtual');
+
+        ContaPagar::where('empresa_id', $empresaAtual->id)
+            ->where('status', 'em_aberto')
+            ->where('vencimento', '<', now()->toDateString())
+            ->update(['status' => 'atrasado']);
+
+        $contas = ContaPagar::where('empresa_id', $empresaAtual->id)
+            ->when($dados['data_inicio'] ?? null, fn ($q, $d) => $q->where('vencimento', '>=', $d))
+            ->when($dados['data_fim'] ?? null, fn ($q, $d) => $q->where('vencimento', '<=', $d))
+            ->when($dados['status'] ?? null, fn ($q, $s) => $q->where('status', $s))
+            ->when($dados['plano_conta_id'] ?? null, fn ($q, $p) => $q->where('plano_conta_id', $p))
+            ->with(['fornecedor:id,razao_social', 'atendente:id,nome', 'vendedor:id,nome', 'planoContas:id,nome'])
+            ->withSum('movimentos as valor_pago', 'valor')
+            ->orderBy('vencimento')
+            ->orderBy('id')
+            ->get();
+
+        $linhas = $contas->map(fn (ContaPagar $c) => [
+            'id' => $c->id,
+            'vencimento' => $c->vencimento->format('Y-m-d'),
+            'beneficiario' => $c->beneficiarioNome() ?? '(sem beneficiário)',
+            'historico' => $c->historico,
+            'categoria' => $c->planoContas?->nome,
+            'valor' => round((float) $c->valor, 2),
+            'valor_pago' => round((float) ($c->valor_pago ?? 0), 2),
+            'valor_restante' => round((float) $c->valor - (float) ($c->valor_pago ?? 0), 2),
+            'status' => $c->status,
+        ])->values();
+
+        return response()->json([
+            'linhas' => $linhas,
+            'totais' => [
+                'contas' => $linhas->count(),
+                'valor' => round((float) $linhas->sum('valor'), 2),
+                'valor_pago' => round((float) $linhas->sum('valor_pago'), 2),
+                'valor_restante' => round((float) $linhas->sum('valor_restante'), 2),
+            ],
+            // Agrupado por mês de vencimento: visão de quanto vence em cada mês.
+            'por_mes' => $linhas->groupBy(fn (array $l) => substr($l['vencimento'], 0, 7))
+                ->map(fn (Collection $grupo, string $mes) => [
+                    'mes' => $mes,
+                    'contas' => $grupo->count(),
+                    'valor' => round((float) $grupo->sum('valor'), 2),
+                    'valor_restante' => round((float) $grupo->sum('valor_restante'), 2),
+                ])->values(),
+        ]);
+    }
+
+    /**
      * Gera as datas de vencimento de uma conta replicada: a primeira é a
      * informada, as seguintes somam 1 mês ou 1 ano (conforme o intervalo) -
      * ex.: uma conta anual lançada em 12x mensais, ou um aluguel anual

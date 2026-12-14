@@ -361,6 +361,40 @@ class FinanceiroExpandidoTest extends TestCase
         ])->assertStatus(422);
     }
 
+    /** Relatório de contas a pagar organizado por vencimento, com totais e agrupamento por mês. */
+    public function test_relatorio_contas_a_pagar_por_vencimento(): void
+    {
+        $fornecedor = Fornecedor::create(['empresa_id' => $this->empresa->id, 'razao_social' => 'Fornecedor Teste']);
+        $categoria = PlanoContas::create(['empresa_id' => $this->empresa->id, 'nome' => 'Aluguel', 'tipo' => 'despesa']);
+
+        ContaPagar::create([
+            'empresa_id' => $this->empresa->id, 'fornecedor_id' => $fornecedor->id, 'plano_conta_id' => $categoria->id,
+            'historico' => 'Janeiro', 'valor' => 100, 'vencimento' => '2027-01-10', 'status' => 'em_aberto',
+        ]);
+        ContaPagar::create([
+            'empresa_id' => $this->empresa->id, 'fornecedor_id' => $fornecedor->id,
+            'historico' => 'Fevereiro', 'valor' => 200, 'vencimento' => '2027-02-10', 'status' => 'em_aberto',
+        ]);
+        ContaPagar::create([
+            'empresa_id' => $this->empresa->id, 'fornecedor_id' => $fornecedor->id,
+            'historico' => 'Fora do período', 'valor' => 999, 'vencimento' => '2026-01-01', 'status' => 'em_aberto',
+        ]);
+
+        $resposta = $this->actingAs($this->admin)->getJson(
+            "/dashboard/{$this->empresa->slug}/contas-pagar-relatorio?data_inicio=2027-01-01&data_fim=2027-02-28"
+        )->assertOk();
+
+        $resposta->assertJsonCount(2, 'linhas');
+        $resposta->assertJsonPath('totais.contas', 2);
+        $resposta->assertJsonPath('totais.valor', 300);
+        $resposta->assertJsonPath('linhas.0.vencimento', '2027-01-10');
+        $resposta->assertJsonPath('linhas.0.categoria', 'Aluguel');
+        $resposta->assertJsonPath('linhas.0.beneficiario', 'Fornecedor Teste');
+        $resposta->assertJsonCount(2, 'por_mes');
+        $resposta->assertJsonPath('por_mes.0.mes', '2027-01');
+        $resposta->assertJsonPath('por_mes.0.valor', 100);
+    }
+
     /** Conta a receber repetida anualmente (ex.: contrato de 3 anos). */
     public function test_criar_conta_a_receber_repetida_anualmente(): void
     {

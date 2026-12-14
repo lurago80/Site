@@ -96,6 +96,7 @@ Route::middleware(['auth', 'tenant'])->prefix('pdv/{empresa}')->group(function (
     Route::get('/atendentes', [PdvController::class, 'atendentes']);
     Route::get('/indicacoes', [PdvController::class, 'indicacoes']);
     Route::get('/formas-pagamento', [PdvController::class, 'formasPagamento']);
+    Route::get('/bandeiras-cartao', [PdvController::class, 'bandeirasCartao']);
     Route::get('/descontos', [PdvController::class, 'descontos']);
     Route::post('/vendas', [PdvController::class, 'finalizar']);
     Route::get('/vendas-do-dia', [PdvController::class, 'vendasDoDia']);
@@ -186,18 +187,22 @@ Route::middleware(['auth', 'tenant', 'nao_somente_pdv'])->prefix('dashboard/{emp
     Route::put('/compras/{compraId}', [ComprasController::class, 'atualizar']);
     Route::put('/compras/{compraId}/itens/{itemId}/vincular', [ComprasController::class, 'vincularItem']);
     Route::put('/compras/{compraId}/itens/{itemId}', [ComprasController::class, 'atualizarItem']);
+    Route::delete('/compras/{compraId}/itens/{itemId}', [ComprasController::class, 'excluirItem']);
     Route::put('/compras/{compraId}/confirmar', [ComprasController::class, 'confirmar']);
     Route::put('/compras/{compraId}/cancelar', [ComprasController::class, 'cancelar']);
 
     Route::get('/contas-pagar', [DashboardController::class, 'contasPagar']);
     Route::post('/contas-pagar', [DashboardController::class, 'criarContaPagar']);
+    Route::put('/contas-pagar/{contaId}', [DashboardController::class, 'atualizarContaPagar']);
     Route::put('/contas-pagar/{contaId}/pagar', [DashboardController::class, 'marcarContaPagarPaga']);
     Route::put('/contas-pagar/{contaId}/estornar', [DashboardController::class, 'estornarContaPagarPaga']);
+    Route::get('/contas-pagar-relatorio', [DashboardController::class, 'relatorioContasPagar']);
     Route::post('/pagamentos-diretos', [DashboardController::class, 'criarPagamento']);
     Route::get('/pagamentos-diretos', [DashboardController::class, 'pagamentos']);
 
     Route::get('/contas-receber', [DashboardController::class, 'contasReceber']);
     Route::post('/contas-receber', [DashboardController::class, 'criarContaReceber']);
+    Route::put('/contas-receber/{contaId}', [DashboardController::class, 'atualizarContaReceber']);
     Route::put('/contas-receber/{contaId}/pagar', [DashboardController::class, 'marcarContaReceberPaga']);
     Route::put('/contas-receber/{contaId}/estornar', [DashboardController::class, 'estornarContaReceberPaga']);
 
@@ -213,11 +218,19 @@ Route::middleware(['auth', 'tenant', 'nao_somente_pdv'])->prefix('dashboard/{emp
     Route::get('/resultado-relatorio', [DashboardController::class, 'relatorioResultado']);
     Route::get('/balancete-impressao', [DashboardController::class, 'balanceteImpressao']);
 
+    Route::get('/fechamento-mensal-preview', [DashboardController::class, 'fechamentoMensalPreview']);
+    Route::post('/fechamento-mensal', [DashboardController::class, 'fechamentoMensalConfirmar']);
+    Route::get('/fechamentos-mensais', [DashboardController::class, 'fechamentosMensais']);
+
+    Route::get('/transferencias-plano-contas', [DashboardController::class, 'transferenciasPlanoContas']);
+    Route::post('/transferencias-plano-contas', [DashboardController::class, 'transferenciaPlanoContasCriar']);
+
     // Cancelamento de pedidos pela retaguarda - reaproveita o mesmo serviço do PDV
     // (valida perfil, motivo, estorna estoque/caixa/NFC-e); só não tem rota aqui ainda.
     Route::post('/vendas/{vendaId}/cancelar', [PdvController::class, 'cancelarVenda']);
 
     Route::get('/vendas-relatorio', [DashboardController::class, 'relatorioVendas']);
+    Route::get('/vendas-por-especie-relatorio', [DashboardController::class, 'relatorioVendasPorEspecie']);
     Route::get('/itens-vendidos-relatorio', [DashboardController::class, 'relatorioItensVendidos']);
     Route::get('/produtos-mais-vendidos-relatorio', [DashboardController::class, 'relatorioProdutosMaisVendidos']);
     Route::get('/produtos-com-kits-abertos-relatorio', [DashboardController::class, 'relatorioProdutosComKitsAbertos']);
@@ -225,6 +238,7 @@ Route::middleware(['auth', 'tenant', 'nao_somente_pdv'])->prefix('dashboard/{emp
     Route::get('/curva-abc-relatorio', [DashboardController::class, 'relatorioCurvaAbc']);
     Route::get('/lucratividade-relatorio', [DashboardController::class, 'relatorioLucratividade']);
     Route::get('/entrada-notas-relatorio', [DashboardController::class, 'relatorioEntradaNotas']);
+    Route::get('/exportar/produtos', [DashboardController::class, 'exportarRelatorioProdutos']);
 
     Route::get('/bancos', [DashboardController::class, 'bancos']);
     Route::post('/bancos', [DashboardController::class, 'criarBanco']);
@@ -245,6 +259,9 @@ Route::middleware(['auth', 'tenant', 'nao_somente_pdv'])->prefix('dashboard/{emp
     Route::get('/formas-pagamento', [DashboardController::class, 'formasPagamento']);
     Route::post('/formas-pagamento', [DashboardController::class, 'criarFormaPagamento']);
     Route::put('/formas-pagamento/{formaId}', [DashboardController::class, 'atualizarFormaPagamento']);
+    Route::get('/bandeiras-cartao', [DashboardController::class, 'bandeirasCartao']);
+    Route::post('/bandeiras-cartao', [DashboardController::class, 'criarBandeiraCartao']);
+    Route::put('/bandeiras-cartao/{bandeiraId}', [DashboardController::class, 'atualizarBandeiraCartao']);
 
     Route::get('/cupons', [DashboardController::class, 'cupons']);
     Route::post('/cupons', [DashboardController::class, 'criarCupom']);

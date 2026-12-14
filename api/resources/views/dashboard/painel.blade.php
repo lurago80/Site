@@ -185,6 +185,7 @@
                 <button onclick="mostrarSecao('relatorio-entrada-notas', this)">Relatório de Entrada de Notas</button>
                 <button onclick="mostrarSecao('relatorio-produtos-kits-abertos', this)">Produtos (com kits abertos)</button>
                 <button onclick="mostrarSecao('relatorio-produtos-vendidos', this)">Produtos vendidos (conferência)</button>
+                <button onclick="mostrarSecao('relatorio-contas-pagar', this)">Contas a Pagar por Vencimento</button>
 
                 <div class="grupo-label clicavel" data-grupo="financeiro" onclick="toggleGrupoMenu(this)">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
@@ -1742,6 +1743,44 @@
                 </div>
             </section>
 
+            <section id="secao-relatorio-contas-pagar" class="secao">
+                <h1>Contas a Pagar por Vencimento</h1>
+                <div class="card">
+                    <div class="linha-form">
+                        <div><label>Vencimento de</label><input type="date" id="rcp-inicio"></div>
+                        <div><label>Até</label><input type="date" id="rcp-fim"></div>
+                        <div>
+                            <label>Status</label>
+                            <select id="rcp-status">
+                                <option value="">Todos</option>
+                                <option value="em_aberto">Em aberto</option>
+                                <option value="atrasado">Atrasado</option>
+                                <option value="parcial">Parcial</option>
+                                <option value="pago">Pago</option>
+                            </select>
+                        </div>
+                        <div style="flex:1; min-width:200px">
+                            <label>Categoria (plano de contas)</label>
+                            <select id="rcp-plano-conta"><option value="">Todas</option></select>
+                        </div>
+                        <div><button class="acao" onclick="carregarRelatorioContasPagar()">Consultar</button></div>
+                        <div><button class="secundario" onclick="exportarRelatorioContasPagar()">Exportar CSV</button></div>
+                    </div>
+                    <table>
+                        <thead><tr><th>Vencimento</th><th>Beneficiário</th><th>Histórico</th><th>Categoria</th><th>Valor</th><th>Pago</th><th>Restante</th><th>Status</th></tr></thead>
+                        <tbody id="tbody-relatorio-contas-pagar"></tbody>
+                        <tfoot id="tfoot-relatorio-contas-pagar"></tfoot>
+                    </table>
+                    <p class="msg" id="msg-relatorio-contas-pagar"></p>
+
+                    <h2 style="font-size:14px;">Total por mês de vencimento</h2>
+                    <table>
+                        <thead><tr><th>Mês</th><th>Contas</th><th>Valor</th><th>Restante</th></tr></thead>
+                        <tbody id="tbody-relatorio-contas-pagar-mes"></tbody>
+                    </table>
+                </div>
+            </section>
+
             <section id="secao-relatorio-produtos-kits-abertos" class="secao">
                 <h1>Produtos vendidos (kits abertos)</h1>
                 <p style="font-size:12px; color:var(--cor-texto-suave);">
@@ -2478,6 +2517,7 @@
             'relatorio-visitas': carregarRelatorioVisitas,
             'relatorio-cortesia': carregarRelatorioCortesia,
             'relatorio-entrada-notas': carregarRelatorioEntradaNotas,
+            'relatorio-contas-pagar': carregarRelatorioContasPagar,
             'relatorio-produtos-kits-abertos': preencherSelectProdutoKitsAbertos,
             'relatorio-produtos-vendidos': preencherSelectProdutoVendidos,
             bancos: carregarBancos,
@@ -3834,6 +3874,78 @@
                 ])));
 
             baixarCsv(`relatorio-entrada-notas-${periodo}.csv`, linhas);
+        }
+
+        async function carregarRelatorioContasPagar() {
+            const selPlano = document.getElementById('rcp-plano-conta');
+            if (!selPlano.dataset.preenchido) {
+                const planos = await fetch(`${base}/plano-contas`).then(r => r.json());
+                selPlano.innerHTML = '<option value="">Todas</option>' +
+                    planos.map(p => `<option value="${p.id}">${esc(p.codigo ? p.codigo + ' - ' + p.nome : p.nome)}</option>`).join('');
+                selPlano.dataset.preenchido = '1';
+            }
+
+            const params = new URLSearchParams();
+            const inicio = document.getElementById('rcp-inicio').value;
+            const fim = document.getElementById('rcp-fim').value;
+            const status = document.getElementById('rcp-status').value;
+            const planoContaId = selPlano.value;
+            if (inicio) params.set('data_inicio', inicio);
+            if (fim) params.set('data_fim', fim);
+            if (status) params.set('status', status);
+            if (planoContaId) params.set('plano_conta_id', planoContaId);
+
+            const msg = document.getElementById('msg-relatorio-contas-pagar');
+            const resp = await fetch(`${base}/contas-pagar-relatorio?${params}`);
+            if (!resp.ok) { msg.className = 'msg erro'; msg.textContent = 'Não foi possível carregar o relatório.'; return; }
+            msg.textContent = '';
+
+            const { linhas, totais, por_mes } = await resp.json();
+            const brl = v => `R$ ${Number(v).toFixed(2).replace('.', ',')}`;
+            const dataBr = iso => iso.split('-').reverse().join('/');
+            ultimosRelatorios['contas-pagar'] = { linhas, totais, por_mes, inicio, fim };
+
+            document.getElementById('tbody-relatorio-contas-pagar').innerHTML = linhas.map(c => `
+                <tr>
+                    <td>${dataBr(c.vencimento)}</td>
+                    <td>${esc(c.beneficiario)}</td>
+                    <td>${esc(c.historico ?? '-')}</td>
+                    <td>${esc(c.categoria ?? '-')}</td>
+                    <td>${brl(c.valor)}</td>
+                    <td>${brl(c.valor_pago)}</td>
+                    <td>${brl(c.valor_restante)}</td>
+                    <td><span class="status status-${c.status}">${c.status}</span></td>
+                </tr>
+            `).join('') || '<tr><td colspan="8">Nenhuma conta a pagar no período.</td></tr>';
+
+            document.getElementById('tfoot-relatorio-contas-pagar').innerHTML = linhas.length ? `
+                <tr style="font-weight:700;">
+                    <td colspan="4">Total (${totais.contas} conta(s))</td>
+                    <td>${brl(totais.valor)}</td>
+                    <td>${brl(totais.valor_pago)}</td>
+                    <td>${brl(totais.valor_restante)}</td>
+                    <td></td>
+                </tr>` : '';
+
+            document.getElementById('tbody-relatorio-contas-pagar-mes').innerHTML = por_mes.map(m => `
+                <tr>
+                    <td>${m.mes.split('-').reverse().join('/')}</td>
+                    <td>${m.contas}</td>
+                    <td>${brl(m.valor)}</td>
+                    <td>${brl(m.valor_restante)}</td>
+                </tr>
+            `).join('') || '<tr><td colspan="4">Nenhuma conta a pagar no período.</td></tr>';
+        }
+
+        function exportarRelatorioContasPagar() {
+            const d = ultimosRelatorios['contas-pagar'];
+            if (!d) { alert('Consulte o relatório antes de exportar.'); return; }
+            const periodo = `${d.inicio || 'inicio'}_a_${d.fim || 'sem_fim'}`;
+            const linhas = [['Vencimento', 'Beneficiário', 'Histórico', 'Categoria', 'Valor', 'Pago', 'Restante', 'Status']]
+                .concat(d.linhas.map(c => [c.vencimento.split('-').reverse().join('/'), csvTxt(c.beneficiario), csvTxt(c.historico || ''), csvTxt(c.categoria || ''), csvNum(c.valor), csvNum(c.valor_pago), csvNum(c.valor_restante), csvTxt(c.status)]))
+                .concat([['Total', d.totais.contas + ' conta(s)', '', '', csvNum(d.totais.valor), csvNum(d.totais.valor_pago), csvNum(d.totais.valor_restante), '']]);
+
+            baixarCsv(`relatorio-contas-pagar-${periodo}.csv`, linhas);
         }
 
         async function preencherSelectProdutoKitsAbertos() {
