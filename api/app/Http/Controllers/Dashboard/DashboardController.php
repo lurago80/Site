@@ -1393,6 +1393,7 @@ class DashboardController extends Controller
             'data_fim' => ['nullable', 'date'],
             'canal' => ['nullable', 'in:todos,pdv,site'],
             'tipo' => ['nullable', 'in:todos,cortesia,consumo_interno'],
+            'motivo' => ['nullable', 'string', 'max:255'],
         ]);
         $dados['data_inicio'] = $this->inicioEfetivo($dados['data_inicio'] ?? null);
 
@@ -1425,6 +1426,14 @@ class DashboardController extends Controller
             ->orderByDesc('data_venda')
             ->get()
             ->filter(fn (Venda $v) => $v->semReceita() && ($tipoFiltro === 'todos' || ($v->cortesia ? 'cortesia' : 'consumo_interno') === $tipoFiltro));
+
+        // Lista de motivos disponíveis calculada antes do filtro de motivo, para o
+        // select não "sumir" opções quando o usuário já tiver escolhido uma.
+        $motivosDisponiveis = $vendas->pluck('motivo_desconto')->filter()->unique()->sort()->values();
+
+        if (! empty($dados['motivo'])) {
+            $vendas = $vendas->filter(fn (Venda $v) => $v->motivo_desconto === $dados['motivo']);
+        }
 
         $linhas = $vendas->flatMap(function (Venda $venda) use ($fuso) {
             $tipo = $venda->cortesia ? 'Cortesia' : 'Consumo interno';
@@ -1462,6 +1471,7 @@ class DashboardController extends Controller
                 'cortesias' => $linhas->where('tipo', 'Cortesia')->count(),
                 'consumo_interno' => $linhas->where('tipo', 'Consumo interno')->count(),
             ],
+            'motivos_disponiveis' => $motivosDisponiveis,
         ]);
     }
 

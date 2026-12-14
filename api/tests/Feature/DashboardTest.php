@@ -75,6 +75,43 @@ class DashboardTest extends TestCase
         $response->assertSee('Dashboard');
     }
 
+    public function test_admin_cadastra_edita_e_desativa_bandeira_de_cartao(): void
+    {
+        $resposta = $this->actingAs($this->admin)->postJson("/dashboard/{$this->empresa->slug}/bandeiras-cartao", [
+            'descricao' => 'Visa',
+            'taxa_credito' => 3.5,
+            'taxa_debito' => 1.5,
+            'taxa_pix' => 0.8,
+        ]);
+        $resposta->assertCreated();
+        $bandeiraId = $resposta->json('id');
+
+        $this->actingAs($this->admin)
+            ->putJson("/dashboard/{$this->empresa->slug}/bandeiras-cartao/{$bandeiraId}", ['taxa_credito' => 4])
+            ->assertOk()
+            ->assertJsonPath('taxa_credito', '4.00');
+
+        $this->actingAs($this->admin)
+            ->putJson("/dashboard/{$this->empresa->slug}/bandeiras-cartao/{$bandeiraId}", ['ativo' => false])
+            ->assertOk()
+            ->assertJsonPath('ativo', false);
+
+        $this->actingAs($this->admin)
+            ->getJson("/dashboard/{$this->empresa->slug}/bandeiras-cartao")
+            ->assertOk()
+            ->assertJsonCount(1);
+    }
+
+    public function test_atendente_nao_pode_cadastrar_bandeira_de_cartao(): void
+    {
+        $this->actingAs($this->atendente)->postJson("/dashboard/{$this->empresa->slug}/bandeiras-cartao", [
+            'descricao' => 'Visa',
+            'taxa_credito' => 3.5,
+            'taxa_debito' => 1.5,
+            'taxa_pix' => 0.8,
+        ])->assertStatus(403);
+    }
+
     /**
      * Corrigir o estoque de uma variação (ex.: contagem física de cerveja por
      * sabor) tem que propagar a mesma diferença para o produto pai - igual à
@@ -1186,6 +1223,97 @@ class DashboardTest extends TestCase
         $lucratividade->assertJsonPath('linhas.0.produto', 'Produto Caro'); // maior margem em R$ (40 > 3)
         $lucratividade->assertJsonPath('linhas.0.margem', 40);
         $lucratividade->assertJsonPath('totais.margem', 43);
+    }
+
+    /** Relatório de vendas por espécie: agrupa pelas formas de pagamento usadas, cortesia à parte. */
+    public function test_relatorio_vendas_por_especie_agrupa_por_forma_de_pagamento(): void
+    {
+        $dinheiro = \App\Models\FormaPagamento::create(['empresa_id' => $this->empresa->id, 'descricao' => 'Dinheiro', 'tipo' => 'dinheiro']);
+        $cartao = \App\Models\FormaPagamento::create(['empresa_id' => $this->empresa->id, 'descricao' => 'Cartão Débito', 'tipo' => 'cartao_debito']);
+
+        $hoje = now()->toDateString();
+
+        Venda::create([
+            'empresa_id' => $this->empresa->id, 'forma_pagamento_id' => $dinheiro->id,
+            'canal' => 'pdv', 'tipo_doc' => 'nao_fiscal', 'status_pagamento' => 'pago',
+            'valor_total' => 50, 'data_venda' => now(),
+        ]);
+        Venda::create([
+            'empresa_id' => $this->empresa->id, 'forma_pagamento_id' => $cartao->id,
+            'canal' => 'pdv', 'tipo_doc' => 'nao_fiscal', 'status_pagamento' => 'pago',
+            'valor_total' => 30, 'data_venda' => now(),
+        ]);
+        Venda::create([
+            'empresa_id' => $this->empresa->id, 'forma_pagamento_id' => $dinheiro->id,
+            'canal' => 'pdv', 'tipo_doc' => 'nao_fiscal', 'status_pagamento' => 'pago',
+            'valor_total' => 20, 'data_venda' => now(),
+        ]);
+        Venda::create([ // cortesia: fica fora do total, bucket informativo
+            'empresa_id' => $this->empresa->id, 'cortesia' => true,
+            'canal' => 'pdv', 'tipo_doc' => 'nao_fiscal', 'status_pagamento' => 'pago',
+            'valor_total' => 15, 'data_venda' => now(),
+        ]);
+        Venda::create([ // pendente: não entra (resumoTurno/vendasPorEspecieNoPeriodo só contam 'pago')
+            'empresa_id' => $this->empresa->id, 'forma_pagamento_id' => $dinheiro->id,
+            'canal' => 'pdv', 'tipo_doc' => 'nao_fiscal', 'status_pagamento' => 'pendente',
+            'valor_total' => 999, 'data_venda' => now(),
+        ]);
+
+        $resp = $this->actingAs($this->admin)->getJson(
+            "/dashboard/{$this->empresa->slug}/vendas-por-especie-relatorio?data_inicio={$hoje}&data_fim={$hoje}"
+        )->assertOk();
+
+        $resp->assertJsonPath('total_vendas', 100); // 50 + 30 + 20, cortesia fora
+        $resp->assertJsonPath('qtd_vendas', 3);
+        $resp->assertJsonPath('vendas_dinheiro', 70); // 50 + 20
+
+        $porEspecie = collect($resp->json('por_especie'))->keyBy('descricao');
+        $this->assertEquals(70, $porEspecie['Dinheiro']['valor']);
+        $this->assertEquals(2, $porEspecie['Dinheiro']['quantidade']);
+        $this->assertEquals(30, $porEspecie['Cartão Débito']['valor']);
+        $this->assertTrue($porEspecie['Cortesia']['informativa']);
+        $this->assertEquals(15, $porEspecie['Cortesia']['valor']);
+    }
+
+    /** Relatório de cortesia/consumo interno: filtro por motivo e lista de motivos disponíveis. */
+    public function test_relatorio_cortesia_filtra_por_motivo(): void
+    {
+        $produto = Produto::create([
+            'empresa_id' => $this->empresa->id, 'nome' => 'Chopp 300ml',
+            'tipo' => 'fisico', 'preco_venda' => 10, 'preco_custo' => 3, 'estoque_atual' => 100,
+        ]);
+
+        $cortesiaAniversario = Venda::create([
+            'empresa_id' => $this->empresa->id, 'cortesia' => true, 'motivo_desconto' => 'Aniversário',
+            'canal' => 'pdv', 'tipo_doc' => 'nao_fiscal', 'status_pagamento' => 'pago',
+            'valor_total' => 0, 'data_venda' => now(),
+        ]);
+        ItemVenda::create([
+            'empresa_id' => $this->empresa->id, 'venda_id' => $cortesiaAniversario->id, 'produto_id' => $produto->id,
+            'quantidade' => 1, 'valor_unitario' => 10, 'valor_total' => 0, 'custo_total' => 3,
+        ]);
+
+        $cortesiaDegustacao = Venda::create([
+            'empresa_id' => $this->empresa->id, 'cortesia' => true, 'motivo_desconto' => 'Degustação',
+            'canal' => 'pdv', 'tipo_doc' => 'nao_fiscal', 'status_pagamento' => 'pago',
+            'valor_total' => 0, 'data_venda' => now(),
+        ]);
+        ItemVenda::create([
+            'empresa_id' => $this->empresa->id, 'venda_id' => $cortesiaDegustacao->id, 'produto_id' => $produto->id,
+            'quantidade' => 2, 'valor_unitario' => 10, 'valor_total' => 0, 'custo_total' => 3,
+        ]);
+
+        $resp = $this->actingAs($this->admin)->getJson(
+            "/dashboard/{$this->empresa->slug}/cortesia-consumo-interno-relatorio?motivo=Aniversário"
+        )->assertOk();
+
+        $resp->assertJsonCount(1, 'linhas');
+        $resp->assertJsonPath('linhas.0.motivo', 'Aniversário');
+        $resp->assertJsonPath('totais.registros', 1);
+
+        // A lista de motivos disponíveis ignora o filtro aplicado, pra não sumir opções do select.
+        $motivos = $resp->json('motivos_disponiveis');
+        $this->assertEqualsCanonicalizing(['Aniversário', 'Degustação'], $motivos);
     }
 
     /**

@@ -1695,6 +1695,7 @@
                                 <option value="consumo_interno">Só consumo interno</option>
                             </select>
                         </div>
+                        <div style="flex:1; min-width:180px"><label>Motivo</label><select id="rcc-motivo"><option value="">Todos</option></select></div>
                         <div><button class="acao" onclick="carregarRelatorioCortesia()">Consultar</button></div>
                         <div><button class="secundario" onclick="imprimirRelatorioCortesiaA4()">Imprimir A4</button></div>
                         <div><button class="secundario" onclick="imprimirRelatorioCortesiaCupom()">Imprimir cupom (80 col.)</button></div>
@@ -6278,6 +6279,8 @@
             if (fim) params.set('data_fim', fim);
             params.set('canal', document.getElementById('rcc-canal').value);
             params.set('tipo', document.getElementById('rcc-tipo').value);
+            const motivoSelecionado = document.getElementById('rcc-motivo').value;
+            if (motivoSelecionado) params.set('motivo', motivoSelecionado);
 
             const msg = document.getElementById('msg-relatorio-cortesia');
             msg.className = 'msg'; msg.textContent = 'Carregando...';
@@ -6289,6 +6292,11 @@
             const r = await resp.json();
             ultimoRelatorioCortesia = { r, inicio, fim };
             const brl = v => `R$ ${Number(v).toFixed(2).replace('.', ',')}`;
+
+            const selMotivo = document.getElementById('rcc-motivo');
+            selMotivo.innerHTML = '<option value="">Todos</option>' +
+                r.motivos_disponiveis.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+            selMotivo.value = motivoSelecionado;
 
             document.getElementById('tbody-relatorio-cortesia').innerHTML = r.linhas.map(v => `
                 <tr>
