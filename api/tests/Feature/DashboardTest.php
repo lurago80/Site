@@ -1303,15 +1303,16 @@ class DashboardTest extends TestCase
             'quantidade' => 2, 'valor_unitario' => 10, 'valor_total' => 0, 'custo_total' => 3,
         ]);
 
+        // Digitação livre e parcial (ex.: "anivers"), sem diferenciar maiúsculas/minúsculas.
         $resp = $this->actingAs($this->admin)->getJson(
-            "/dashboard/{$this->empresa->slug}/cortesia-consumo-interno-relatorio?motivo=Aniversário"
+            "/dashboard/{$this->empresa->slug}/cortesia-consumo-interno-relatorio?motivo=anivers"
         )->assertOk();
 
         $resp->assertJsonCount(1, 'linhas');
         $resp->assertJsonPath('linhas.0.motivo', 'Aniversário');
         $resp->assertJsonPath('totais.registros', 1);
 
-        // A lista de motivos disponíveis ignora o filtro aplicado, pra não sumir opções do select.
+        // A lista de motivos disponíveis ignora o filtro aplicado, pra não sumir sugestões.
         $motivos = $resp->json('motivos_disponiveis');
         $this->assertEqualsCanonicalizing(['Aniversário', 'Degustação'], $motivos);
     }

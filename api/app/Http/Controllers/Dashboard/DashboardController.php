@@ -1432,7 +1432,9 @@ class DashboardController extends Controller
         $motivosDisponiveis = $vendas->pluck('motivo_desconto')->filter()->unique()->sort()->values();
 
         if (! empty($dados['motivo'])) {
-            $vendas = $vendas->filter(fn (Venda $v) => $v->motivo_desconto === $dados['motivo']);
+            $vendas = $vendas->filter(fn (Venda $v) => $v->motivo_desconto && str_contains(
+                mb_strtolower($v->motivo_desconto), mb_strtolower($dados['motivo'])
+            ));
         }
 
         $linhas = $vendas->flatMap(function (Venda $venda) use ($fuso) {

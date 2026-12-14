@@ -1695,7 +1695,7 @@
                                 <option value="consumo_interno">Só consumo interno</option>
                             </select>
                         </div>
-                        <div style="flex:1; min-width:180px"><label>Motivo</label><select id="rcc-motivo"><option value="">Todos</option></select></div>
+                        <div style="flex:1; min-width:180px"><label>Motivo</label><input type="text" id="rcc-motivo" list="rcc-motivo-sugestoes" placeholder="Digite para filtrar..."><datalist id="rcc-motivo-sugestoes"></datalist></div>
                         <div><button class="acao" onclick="carregarRelatorioCortesia()">Consultar</button></div>
                         <div><button class="secundario" onclick="imprimirRelatorioCortesiaA4()">Imprimir A4</button></div>
                         <div><button class="secundario" onclick="imprimirRelatorioCortesiaCupom()">Imprimir cupom (80 col.)</button></div>
@@ -6293,10 +6293,8 @@
             ultimoRelatorioCortesia = { r, inicio, fim };
             const brl = v => `R$ ${Number(v).toFixed(2).replace('.', ',')}`;
 
-            const selMotivo = document.getElementById('rcc-motivo');
-            selMotivo.innerHTML = '<option value="">Todos</option>' +
-                r.motivos_disponiveis.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
-            selMotivo.value = motivoSelecionado;
+            document.getElementById('rcc-motivo-sugestoes').innerHTML =
+                r.motivos_disponiveis.map(m => `<option value="${esc(m)}"></option>`).join('');
 
             document.getElementById('tbody-relatorio-cortesia').innerHTML = r.linhas.map(v => `
                 <tr>
