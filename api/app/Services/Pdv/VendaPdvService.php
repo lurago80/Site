@@ -9,6 +9,7 @@ use App\Models\ContaReceber;
 use App\Models\Cupom;
 use App\Models\DescontoPdv;
 use App\Models\Empresa;
+use App\Models\BandeiraCartao;
 use App\Models\FormaPagamento;
 use App\Models\Produto;
 use App\Models\ProdutoVariacao;
@@ -189,7 +190,7 @@ class VendaPdvService
 
             return $venda->fresh([
                 'itens.produto', 'itens.produtoVariacao', 'itens.agendaVisitacao', 'cliente', 'vendedor',
-                'atendente', 'formaPagamento', 'pagamentos.formaPagamento', 'descontoPdv', 'empresa', 'documentoFiscal',
+                'atendente', 'formaPagamento', 'pagamentos.formaPagamento', 'pagamentos.bandeiraCartao', 'descontoPdv', 'empresa', 'documentoFiscal',
             ]);
         });
     }
@@ -200,7 +201,7 @@ class VendaPdvService
      * venda e lança no caixa físico só a parcela em dinheiro (nunca mais de
      * uma linha de caixa por venda, mesmo com várias formas).
      *
-     * @param  array<int, array{forma_pagamento_id: int, valor: float, valor_recebido?: ?float}>  $pagamentos
+     * @param  array<int, array{forma_pagamento_id: int, valor: float, valor_recebido?: ?float, bandeira_cartao_id?: ?int}>  $pagamentos
      */
     private function processarPagamentos(Venda $venda, Empresa $empresa, int $usuarioId, array $pagamentos, float $valorAPagar): void
     {
@@ -228,19 +229,43 @@ class VendaPdvService
         );
 
         $formasPagamento = FormaPagamento::whereIn('id', array_column($pagamentos, 'forma_pagamento_id'))->get()->keyBy('id');
+        $bandeiraIds = array_filter(array_column($pagamentos, 'bandeira_cartao_id'));
+        $bandeiras = $bandeiraIds ? BandeiraCartao::whereIn('id', $bandeiraIds)->get()->keyBy('id') : collect();
         $valorDinheiro = 0.0;
+
+        // Tipos que podem ter bandeira com tarifa deduzida na hora da venda -
+        // Pix também costuma ter taxa de maquininha, então entra na mesma regra.
+        $tiposComBandeira = ['cartao_credito', 'cartao_debito', 'pix'];
 
         foreach ($pagamentos as $pagamento) {
             $forma = $formasPagamento->get($pagamento['forma_pagamento_id']);
             abort_if($forma === null, 422, 'Forma de pagamento inválida.');
             abort_if($forma->tipo === 'carteira' && $venda->cliente_id === null, 422, 'Informe o cliente para vender na carteira.');
 
+            $bandeira = null;
+            $valorTarifa = null;
+            $valorLiquido = null;
+
+            if (! empty($pagamento['bandeira_cartao_id'])) {
+                abort_if(! in_array($forma->tipo, $tiposComBandeira, true), 422, 'Bandeira só pode ser informada em cartão ou Pix.');
+
+                $bandeira = $bandeiras->get($pagamento['bandeira_cartao_id']);
+                abort_if($bandeira === null, 422, 'Bandeira de cartão inválida.');
+
+                $taxa = $bandeira->taxaPara($forma->tipo);
+                $valorTarifa = round((float) $pagamento['valor'] * $taxa / 100, 2);
+                $valorLiquido = round((float) $pagamento['valor'] - $valorTarifa, 2);
+            }
+
             VendaPagamento::create([
                 'empresa_id' => $venda->empresa_id,
                 'venda_id' => $venda->id,
                 'forma_pagamento_id' => $forma->id,
+                'bandeira_cartao_id' => $bandeira?->id,
                 'valor' => $pagamento['valor'],
                 'valor_recebido' => $forma->tipo === 'dinheiro' ? ($pagamento['valor_recebido'] ?? $pagamento['valor']) : null,
+                'valor_tarifa' => $valorTarifa,
+                'valor_liquido' => $valorLiquido,
             ]);
 
             if ($forma->tipo === 'dinheiro') {

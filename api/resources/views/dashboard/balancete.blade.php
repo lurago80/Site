@@ -98,6 +98,24 @@
         </tbody>
     </table>
 
+    <h2>Distribuição do resultado</h2>
+    <p class="sub" style="margin:0 0 6px;">Para onde o lucro apurado acima já foi (sócios e fundo de caixa) - não é despesa operacional, só aparece aqui no balancete.</p>
+    <table>
+        <thead><tr><th>Código</th><th>Conta</th><th class="num">Total</th></tr></thead>
+        <tbody>
+            @forelse ($distribuicaoResultado as $dr)
+                <tr>
+                    <td>{{ $dr['codigo'] }}</td>
+                    <td>{{ $dr['nome'] }}</td>
+                    <td class="num">{{ $brl($dr['total']) }}</td>
+                </tr>
+            @empty
+                <tr><td colspan="3" class="vazio">Nenhuma distribuição de resultado no período.</td></tr>
+            @endforelse
+            <tr class="total"><td colspan="2">Total distribuído</td><td class="num">{{ $brl($totalDistribuicaoResultado) }}</td></tr>
+        </tbody>
+    </table>
+
     <div class="assinatura"><div>Responsável</div><div>Contabilidade</div></div>
 </body>
 </html>

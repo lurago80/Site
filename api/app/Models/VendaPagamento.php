@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['empresa_id', 'venda_id', 'forma_pagamento_id', 'valor', 'valor_recebido'])]
+#[Fillable(['empresa_id', 'venda_id', 'forma_pagamento_id', 'bandeira_cartao_id', 'valor', 'valor_recebido', 'valor_tarifa', 'valor_liquido'])]
 class VendaPagamento extends Model
 {
     const UPDATED_AT = null;
@@ -16,6 +16,8 @@ class VendaPagamento extends Model
         return [
             'valor' => 'decimal:2',
             'valor_recebido' => 'decimal:2',
+            'valor_tarifa' => 'decimal:2',
+            'valor_liquido' => 'decimal:2',
         ];
     }
 
@@ -27,5 +29,10 @@ class VendaPagamento extends Model
     public function formaPagamento(): BelongsTo
     {
         return $this->belongsTo(FormaPagamento::class);
+    }
+
+    public function bandeiraCartao(): BelongsTo
+    {
+        return $this->belongsTo(BandeiraCartao::class);
     }
 }

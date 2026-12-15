@@ -63,6 +63,7 @@ class ComprasController extends Controller
     public function atualizar(Request $request, string $empresa, int $compraId)
     {
         $dados = $request->validate([
+            'fornecedor_id' => ['nullable', 'integer'],
             'numero_nota' => ['nullable', 'string', 'max:255'],
             'serie_nota' => ['nullable', 'string', 'max:255'],
             'data_emissao' => ['nullable', 'date'],
@@ -131,6 +132,19 @@ class ComprasController extends Controller
         $item = $this->compraService->atualizarItem($item, $dados);
 
         return response()->json($item);
+    }
+
+    public function excluirItem(Request $request, string $empresa, int $compraId, int $itemId)
+    {
+        $empresaAtual = $request->attributes->get('empresaAtual');
+
+        $item = ItemCompra::where('empresa_id', $empresaAtual->id)
+            ->where('compra_id', $compraId)
+            ->findOrFail($itemId);
+
+        $compra = $this->compraService->excluirItem($item);
+
+        return response()->json($compra);
     }
 
     public function confirmar(Request $request, string $empresa, int $compraId)

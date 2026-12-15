@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['empresa_id', 'banco_id', 'conta_pagar_id', 'conta_receber_id', 'data_movimento', 'tipo', 'valor', 'descricao', 'origem'])]
+#[Fillable(['empresa_id', 'banco_id', 'forma_pagamento_id', 'conta_pagar_id', 'conta_receber_id', 'data_movimento', 'tipo', 'valor', 'descricao', 'origem'])]
 class GravaBanco extends Model
 {
     protected $table = 'grava_banco';
@@ -22,6 +22,11 @@ class GravaBanco extends Model
     public function banco(): BelongsTo
     {
         return $this->belongsTo(Banco::class);
+    }
+
+    public function formaPagamento(): BelongsTo
+    {
+        return $this->belongsTo(FormaPagamento::class);
     }
 
     public function contaPagar(): BelongsTo

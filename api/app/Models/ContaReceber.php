@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['empresa_id', 'cliente_id', 'venda_id', 'historico', 'plano_conta_id', 'banco_id', 'valor', 'vencimento', 'status', 'recebido_em'])]
+#[Fillable(['empresa_id', 'cliente_id', 'venda_id', 'fechamento_mensal_id', 'historico', 'plano_conta_id', 'banco_id', 'valor', 'vencimento', 'status', 'recebido_em'])]
 class ContaReceber extends Model
 {
     protected $table = 'contas_receber';
@@ -39,6 +39,11 @@ class ContaReceber extends Model
     public function banco(): BelongsTo
     {
         return $this->belongsTo(Banco::class);
+    }
+
+    public function fechamentoMensal(): BelongsTo
+    {
+        return $this->belongsTo(FechamentoMensal::class);
     }
 
     public function movimentos(): HasMany

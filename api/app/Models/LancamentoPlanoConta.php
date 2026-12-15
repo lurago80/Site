@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * Lançamento no plano de contas gerado automaticamente por uma venda (ver
  * LancamentoVendaService) ou por uma compra/entrada de nota (ver LancamentoCompraService).
  */
-#[Fillable(['empresa_id', 'venda_id', 'compra_id', 'plano_conta_id', 'origem', 'valor', 'data', 'historico'])]
+#[Fillable(['empresa_id', 'venda_id', 'compra_id', 'transferencia_id', 'plano_conta_id', 'origem', 'valor', 'data', 'historico'])]
 class LancamentoPlanoConta extends Model
 {
     protected $table = 'lancamentos_plano_contas';
@@ -36,5 +36,10 @@ class LancamentoPlanoConta extends Model
     public function planoContas(): BelongsTo
     {
         return $this->belongsTo(PlanoContas::class, 'plano_conta_id');
+    }
+
+    public function transferencia(): BelongsTo
+    {
+        return $this->belongsTo(TransferenciaPlanoContas::class, 'transferencia_id');
     }
 }

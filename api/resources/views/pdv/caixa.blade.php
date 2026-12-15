@@ -705,14 +705,24 @@
         }
 
         let formasPagamentoCache = [];
+        let bandeirasCartaoCache = [];
+        // Tipos que podem ter bandeira com tarifa deduzida na hora da venda - igual
+        // à regra do servidor (VendaPdvService::processarPagamentos).
+        const TIPOS_COM_BANDEIRA = ['cartao_credito', 'cartao_debito', 'pix'];
         // Pagamento misto: uma linha por forma usada (ex.: parte dinheiro, parte
         // cartão). Começa com 1 linha em branco - igual ao fluxo de hoje quando só
         // se usa uma forma (o valor fica implícito como "o total inteiro").
-        let linhasPagamento = [{ formaId: '', valor: '', valorRecebido: '' }];
+        let linhasPagamento = [{ formaId: '', valor: '', valorRecebido: '', bandeiraId: '' }];
 
         async function carregarFormasPagamento() {
             const resp = await fetch(`${base}/formas-pagamento`);
             formasPagamentoCache = await resp.json();
+            renderizarLinhasPagamento();
+        }
+
+        async function carregarBandeirasCartao() {
+            const resp = await fetch(`${base}/bandeiras-cartao`);
+            bandeirasCartaoCache = await resp.json();
             renderizarLinhasPagamento();
         }
 
@@ -724,13 +734,13 @@
         }
 
         function adicionarLinhaPagamento() {
-            linhasPagamento.push({ formaId: '', valor: '', valorRecebido: '' });
+            linhasPagamento.push({ formaId: '', valor: '', valorRecebido: '', bandeiraId: '' });
             renderizarLinhasPagamento();
         }
 
         function removerLinhaPagamento(i) {
             linhasPagamento.splice(i, 1);
-            if (!linhasPagamento.length) linhasPagamento.push({ formaId: '', valor: '', valorRecebido: '' });
+            if (!linhasPagamento.length) linhasPagamento.push({ formaId: '', valor: '', valorRecebido: '', bandeiraId: '' });
             renderizarLinhasPagamento();
         }
 
@@ -759,9 +769,15 @@
                 const forma = formasPagamentoCache.find(f => f.id === Number(l.formaId));
                 const ehDinheiro = forma?.tipo === 'dinheiro';
                 const ehCarteira = forma?.tipo === 'carteira';
+                const aceitaBandeira = forma && TIPOS_COM_BANDEIRA.includes(forma.tipo);
                 const semCliente = !document.getElementById('cliente-nome').value.trim();
                 const valorLinha = l.valor !== '' ? Number(l.valor) : (umaLinhaSo ? totalAPagar : 0);
                 const troco = ehDinheiro && l.valorRecebido !== '' ? Math.round((Number(l.valorRecebido) - valorLinha) * 100) / 100 : null;
+
+                const bandeira = aceitaBandeira ? bandeirasCartaoCache.find(b => b.id === Number(l.bandeiraId)) : null;
+                const chaveTaxa = forma?.tipo === 'pix' ? 'taxa_pix' : (forma?.tipo === 'cartao_debito' ? 'taxa_debito' : 'taxa_credito');
+                const taxaBandeira = bandeira ? Number(bandeira[chaveTaxa]) : 0;
+                const valorTarifa = bandeira ? Math.round(valorLinha * taxaBandeira / 100 * 100) / 100 : 0;
 
                 return `
                     <div class="linha" style="margin-bottom:6px; align-items:flex-end;">
@@ -785,6 +801,17 @@
                         <div class="campo" style="font-size:11px; color:var(--danger); justify-content:center; min-width:160px;">
                             Informe o cliente para vender na carteira
                         </div>` : ''}
+                        ${aceitaBandeira ? `
+                        <div class="campo" style="flex:2;">
+                            <select onchange="atualizarLinhaPagamento(${i}, 'bandeiraId', this.value)">
+                                <option value="">Sem bandeira (sem dedução de tarifa)</option>
+                                ${bandeirasCartaoCache.map(b => `<option value="${b.id}" ${Number(l.bandeiraId) === b.id ? 'selected' : ''}>${b.descricao} (${Number(b[chaveTaxa])}%)</option>`).join('')}
+                            </select>
+                        </div>
+                        ${bandeira ? `
+                        <div class="campo" style="font-size:11px; color:var(--text-dim); justify-content:center; min-width:150px;">
+                            Tarifa: R$ ${valorTarifa.toFixed(2)} · Líquido: R$ ${(valorLinha - valorTarifa).toFixed(2)}
+                        </div>` : ''}` : ''}
                         ${linhasPagamento.length > 1 ? `<button type="button" class="rm" onclick="removerLinhaPagamento(${i})">✕</button>` : ''}
                     </div>
                 `;
@@ -975,6 +1002,9 @@
                 }
                 if (forma?.tipo === 'dinheiro' && l.valorRecebido !== '') {
                     pagamento.valor_recebido = Number(l.valorRecebido);
+                }
+                if (TIPOS_COM_BANDEIRA.includes(forma?.tipo) && l.bandeiraId !== '') {
+                    pagamento.bandeira_cartao_id = Number(l.bandeiraId);
                 }
                 return pagamento;
             });
@@ -1722,6 +1752,7 @@
         carregarAtendentes();
         carregarIndicacoes();
         carregarFormasPagamento();
+        carregarBandeirasCartao();
         carregarDescontosPdv();
         caixaAtualizarStatus();
     </script>

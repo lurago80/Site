@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Pdv;
 use App\Http\Controllers\Controller;
 use App\Models\AgendaVisitacao;
 use App\Models\Atendente;
+use App\Models\BandeiraCartao;
 use App\Models\DescontoPdv;
 use App\Models\FormaPagamento;
 use App\Models\ItemVenda;
@@ -306,6 +307,13 @@ class PdvController extends Controller
         );
     }
 
+    public function bandeirasCartao(Request $request, string $empresa)
+    {
+        return response()->json(
+            BandeiraCartao::where('ativo', true)->orderBy('descricao')->get()
+        );
+    }
+
     public function descontos(Request $request, string $empresa)
     {
         return response()->json(
@@ -321,12 +329,13 @@ class PdvController extends Controller
             'atendente_id' => ['required', 'integer'],
             // Cortesia não tem cobrança: não precisa de pagamento. Pagamento misto - uma
             // linha por forma usada (ex.: parte dinheiro, parte cartão).
-            'pagamentos' => [\Illuminate\Validation\Rule::requiredIf(fn () => ! $request->boolean('cortesia')), 'nullable', 'array', 'min:1'],
+            'pagamentos' => [\Illuminate\Validation\Rule::requiredIf(fn () => ! $request->boolean('cortesia')), 'nullable', 'array', \Illuminate\Validation\Rule::excludeIf($request->boolean('cortesia')), 'min:1'],
             'pagamentos.*.forma_pagamento_id' => ['required_with:pagamentos', 'integer'],
             // Com 1 forma só, o valor pode vir em branco (cobre o total inteiro -
             // o operador não precisa digitar um valor óbvio). Com 2+, é obrigatório.
             'pagamentos.*.valor' => ['nullable', 'numeric', 'min:0.01'],
             'pagamentos.*.valor_recebido' => ['nullable', 'numeric'],
+            'pagamentos.*.bandeira_cartao_id' => ['nullable', 'integer'],
             'cliente.nome' => ['nullable', 'string', 'max:255'],
             'cliente.cpf_cnpj' => ['nullable', 'string', 'max:18'],
             'cliente.telefone' => ['nullable', 'string', 'max:20'],
@@ -445,7 +454,7 @@ class PdvController extends Controller
             ->where('canal', 'pdv')
             ->with([
                 'itens.produto', 'itens.produtoVariacao', 'itens.agendaVisitacao', 'cliente', 'vendedor',
-                'atendente', 'formaPagamento', 'pagamentos.formaPagamento', 'descontoPdv', 'empresa', 'documentoFiscal',
+                'atendente', 'formaPagamento', 'pagamentos.formaPagamento', 'pagamentos.bandeiraCartao', 'descontoPdv', 'empresa', 'documentoFiscal',
             ])
             ->findOrFail($vendaId);
 
@@ -557,6 +566,8 @@ class PdvController extends Controller
         abort_if($this->caixaService->statusAtual($empresaAtual->id)['status'] !== 'aberto', 422, 'Não há caixa aberto.');
 
         $resumo = $this->caixaService->resumoTurno($empresaAtual->id);
+        $recebimentosCarteira = $this->caixaService->recebimentosCarteiraDoDia($empresaAtual->id, now('America/Sao_Paulo')->toDateString());
+        $recebimentosCarteiraDinheiro = (float) $recebimentosCarteira->where('dinheiro', true)->sum('valor');
 
         return response()->json([
             'aberto_em' => $resumo['abertura']->data_hora,
@@ -564,9 +575,10 @@ class PdvController extends Controller
             'vendas_dinheiro' => $resumo['vendas_dinheiro'],
             'suprimentos' => $resumo['suprimentos'],
             'sangrias' => $resumo['sangrias'],
-            'saldo_esperado' => $resumo['saldo_esperado'],
+            'saldo_esperado' => round($resumo['saldo_esperado'] + $recebimentosCarteiraDinheiro, 2),
             'total_vendas' => $resumo['total_vendas'],
             'por_especie' => $resumo['por_especie'],
+            'recebimentos_carteira' => $recebimentosCarteira,
         ]);
     }
 
@@ -580,13 +592,21 @@ class PdvController extends Controller
         $empresaAtual = $request->attributes->get('empresaAtual');
 
         // Diferença entre o dinheiro contado e o esperado exige o motivo (fica gravado no fechamento).
+        // O esperado inclui também o dinheiro recebido no dia de carteiras pagas (contas a receber),
+        // já que esse valor entra fisicamente na gaveta igual uma venda em dinheiro.
         $resumo = $this->caixaService->statusAtual($empresaAtual->id)['status'] === 'aberto'
             ? $this->caixaService->resumoTurno($empresaAtual->id)
             : null;
 
-        if ($resumo !== null && abs((float) $dados['valor'] - $resumo['saldo_esperado']) > 0.009 && trim((string) ($dados['observacao'] ?? '')) === '') {
+        $esperadoComCarteira = null;
+        if ($resumo !== null) {
+            $recebimentosCarteira = $this->caixaService->recebimentosCarteiraDoDia($empresaAtual->id, now('America/Sao_Paulo')->toDateString());
+            $esperadoComCarteira = round($resumo['saldo_esperado'] + (float) $recebimentosCarteira->where('dinheiro', true)->sum('valor'), 2);
+        }
+
+        if ($resumo !== null && abs((float) $dados['valor'] - $esperadoComCarteira) > 0.009 && trim((string) ($dados['observacao'] ?? '')) === '') {
             return response()->json([
-                'message' => 'O valor contado difere do esperado (R$ '.number_format($resumo['saldo_esperado'], 2, ',', '.').'). Informe o motivo da diferença.',
+                'message' => 'O valor contado difere do esperado (R$ '.number_format($esperadoComCarteira, 2, ',', '.').'). Informe o motivo da diferença.',
             ], 422);
         }
 
@@ -597,7 +617,7 @@ class PdvController extends Controller
         }
 
         if ($resumo !== null) {
-            $this->alertaService->diferencaDeCaixa($empresaAtual, (float) $dados['valor'] - $resumo['saldo_esperado'], $request->user()->name);
+            $this->alertaService->diferencaDeCaixa($empresaAtual, (float) $dados['valor'] - $esperadoComCarteira, $request->user()->name);
         }
 
         return response()->json($caixa, 201);
@@ -664,9 +684,30 @@ class PdvController extends Controller
             $data = null;
         }
 
+        $resumo = $aberturaId === -1 ? null : $this->caixaService->resumoTurno($empresaAtual->id, $aberturaId);
+
+        // Dia de referência pros recebimentos de carteira: o dia escolhido no filtro, ou o dia
+        // (de Brasília) da abertura do turno exibido, ou hoje se não há turno nenhum selecionado.
+        $diaCarteira = $data
+            ?? (isset($resumo['abertura']) ? $resumo['abertura']->data_hora->setTimezone('America/Sao_Paulo')->toDateString() : null)
+            ?? now('America/Sao_Paulo')->toDateString();
+        $recebimentosCarteira = $this->caixaService->recebimentosCarteiraDoDia($empresaAtual->id, $diaCarteira);
+
+        // As vendas (por_especie) e os recebimentos de carteira ficam em seções separadas
+        // no extrato - são coisas diferentes (uma é a venda fiado, outra é o pagamento dela
+        // depois) e misturar os dois numa tabela só confundia o valor vendido com o recebido.
+        // Só o saldo esperado em dinheiro soma os dois, porque ambos entram na gaveta física.
+        if ($resumo !== null) {
+            $recebimentosCarteiraDinheiro = (float) $recebimentosCarteira->where('dinheiro', true)->sum('valor');
+            $resumo['saldo_esperado'] = round($resumo['saldo_esperado'] + $recebimentosCarteiraDinheiro, 2);
+            $resumo['diferenca'] = $resumo['fechamento'] ? round((float) $resumo['fechamento']->valor - $resumo['saldo_esperado'], 2) : null;
+        }
+
         return view('pdv.caixa-extrato', [
             'empresaNome' => $empresaAtual?->nome_fantasia ?? $empresaAtual?->razao_social ?? $empresa,
-            'resumo' => $aberturaId === -1 ? null : $this->caixaService->resumoTurno($empresaAtual->id, $aberturaId),
+            'resumo' => $resumo,
+            'recebimentosCarteira' => $recebimentosCarteira,
+            'diaCarteira' => $diaCarteira,
             'geradoEm' => now('America/Sao_Paulo'),
             'data' => $data,
             'turnosDoDia' => $turnosDoDia,

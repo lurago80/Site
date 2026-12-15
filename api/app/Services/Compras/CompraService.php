@@ -74,22 +74,43 @@ class CompraService
 
     /**
      * Edita uma compra. Antes de confirmar, pode alterar qualquer campo, inclusive
-     * frete/desconto (recalcula os totais). Depois de confirmada, só o vencimento
-     * do contas a pagar pode ser corrigido - já que o estoque e o lançamento no
-     * plano de contas foram efetivados -, e nesse caso o contas a pagar vinculado
-     * (ainda em aberto) é atualizado junto.
+     * frete/desconto (recalcula os totais). Depois de confirmada, também pode
+     * alterar qualquer campo - o contas a pagar e o lançamento no plano de contas
+     * vinculados (enquanto em aberto) são corrigidos junto -, mas só se o contas
+     * a pagar ainda não tiver sido pago (senão teria que estornar o pagamento à
+     * parte, igual cancelar()), já que trocar o fornecedor ou os valores de uma
+     * dívida já paga reescreveria um registro financeiro encerrado.
      */
     public function atualizar(Compra $compra, array $dados): Compra
     {
-        if ($compra->status !== 'pendente') {
-            abort_if($compra->status !== 'confirmada', 422, 'Esta compra foi cancelada e não pode ser editada.');
-            abort_if(! array_key_exists('vencimento_conta_pagar', $dados) || count($dados) > 1, 422, 'Uma compra já confirmada só permite corrigir o vencimento do contas a pagar.');
+        return DB::transaction(function () use ($compra, $dados) {
+            abort_if($compra->status === 'cancelada', 422, 'Esta compra foi cancelada e não pode ser editada.');
 
-            $compra->update(['vencimento_conta_pagar' => $dados['vencimento_conta_pagar']]);
+            $confirmada = $compra->status === 'confirmada';
+            $tocaFinanceiro = array_key_exists('valor_frete', $dados) || array_key_exists('valor_desconto', $dados)
+                || array_key_exists('fornecedor_id', $dados);
 
-            ContaPagar::where('compra_id', $compra->id)
-                ->where('status', 'em_aberto')
-                ->update(['vencimento' => $dados['vencimento_conta_pagar']]);
+            if ($confirmada && $tocaFinanceiro) {
+                $this->garantirContaPagarEmAberto($compra);
+            }
+
+            if (array_key_exists('fornecedor_id', $dados)) {
+                $fornecedor = Fornecedor::where('empresa_id', $compra->empresa_id)->findOrFail($dados['fornecedor_id']);
+                $dados['fornecedor_id'] = $fornecedor->id;
+            }
+
+            $compra->update(array_intersect_key($dados, array_flip([
+                'fornecedor_id', 'numero_nota', 'serie_nota', 'data_emissao', 'data_entrada', 'vencimento_conta_pagar',
+                'valor_frete', 'valor_desconto',
+            ])));
+
+            if (array_key_exists('valor_frete', $dados) || array_key_exists('valor_desconto', $dados)) {
+                $this->atualizarTotais($compra, (float) $compra->itens()->sum('valor_total'));
+            }
+
+            if ($confirmada) {
+                $this->sincronizarContaPagar($compra->fresh());
+            }
 
             // O lançamento no plano de contas usa o vencimento, não a emissão/entrada
             // da nota (ver LancamentoCompraService) - corrigir o vencimento precisa
@@ -97,18 +118,123 @@ class CompraService
             $this->lancamentoCompraService->registrar($compra);
 
             return $compra->fresh('itens.produto');
-        }
+        });
+    }
 
-        $compra->update(array_intersect_key($dados, array_flip([
-            'numero_nota', 'serie_nota', 'data_emissao', 'data_entrada', 'vencimento_conta_pagar',
-            'valor_frete', 'valor_desconto',
-        ])));
+    /**
+     * Corrige quantidade/valor de um item lançado errado. Numa compra pendente,
+     * só atualiza o item e os totais da nota. Numa compra confirmada, também
+     * ajusta a diferença no estoque (e no custo do produto) e sincroniza o
+     * contas a pagar/lançamento vinculados - bloqueado se o contas a pagar já
+     * foi pago.
+     */
+    public function atualizarItem(ItemCompra $item, array $dados): ItemCompra
+    {
+        return DB::transaction(function () use ($item, $dados) {
+            $compra = $item->compra;
+            abort_if($compra->status === 'cancelada', 422, 'Esta compra foi cancelada e não pode ser editada.');
 
-        if (array_key_exists('valor_frete', $dados) || array_key_exists('valor_desconto', $dados)) {
-            $this->atualizarTotais($compra, (float) $compra->valor_produtos);
-        }
+            $confirmada = $compra->status === 'confirmada';
 
-        return $compra->fresh('itens.produto');
+            if ($confirmada) {
+                $this->garantirContaPagarEmAberto($compra);
+            }
+
+            $quantidadeAntiga = (float) $item->quantidade;
+            $quantidade = array_key_exists('quantidade', $dados) ? (float) $dados['quantidade'] : $quantidadeAntiga;
+            $valorUnitario = array_key_exists('valor_unitario', $dados) ? (float) $dados['valor_unitario'] : (float) $item->valor_unitario;
+
+            $item->update([
+                'quantidade' => $quantidade,
+                'valor_unitario' => $valorUnitario,
+                'valor_total' => round($quantidade * $valorUnitario, 2),
+            ]);
+
+            if ($confirmada && $item->produto_id) {
+                $delta = $quantidade - $quantidadeAntiga;
+                $produto = Produto::lockForUpdate()->findOrFail($item->produto_id);
+
+                if ($delta !== 0.0) {
+                    if ($item->produto_variacao_id) {
+                        // Mesma regra da confirmação: a diferença soma/subtrai na variação E no produto pai.
+                        ProdutoVariacao::lockForUpdate()->find($item->produto_variacao_id)?->increment('estoque_atual', $delta);
+                    }
+
+                    $produto->increment('estoque_atual', $delta);
+                }
+
+                $produto->update(['preco_custo' => $valorUnitario]);
+            }
+
+            $this->atualizarTotais($compra, (float) $compra->itens()->sum('valor_total'));
+
+            if ($confirmada) {
+                $this->sincronizarContaPagar($compra->fresh());
+            }
+
+            return $item->fresh();
+        });
+    }
+
+    /** Bloqueia edição de valores quando o contas a pagar vinculado já foi pago (teria que estornar o pagamento à parte). */
+    private function garantirContaPagarEmAberto(Compra $compra): void
+    {
+        $contasPagarVinculadas = ContaPagar::where('compra_id', $compra->id)->get();
+        abort_if(
+            $contasPagarVinculadas->contains(fn (ContaPagar $c) => $c->status !== 'em_aberto'),
+            422,
+            'Esta compra tem um contas a pagar já pago e não pode ter os valores alterados.'
+        );
+    }
+
+    /** Refaz o contas a pagar e o lançamento no plano de contas (idempotente) com os valores atuais da compra. */
+    private function sincronizarContaPagar(Compra $compra): void
+    {
+        ContaPagar::where('compra_id', $compra->id)
+            ->where('status', 'em_aberto')
+            ->update([
+                'fornecedor_id' => $compra->fornecedor_id,
+                'valor' => $compra->valor_total,
+                'vencimento' => $compra->vencimento_conta_pagar ?? $compra->data_entrada,
+            ]);
+
+        $this->lancamentoCompraService->registrar($compra);
+    }
+
+    /**
+     * Remove um item lançado errado. Numa compra pendente, só atualiza os
+     * totais da nota. Numa compra confirmada, estorna o estoque já lançado
+     * para o produto (e variação) do item e sincroniza o contas a pagar/
+     * lançamento vinculados - bloqueado se o contas a pagar já foi pago.
+     */
+    public function excluirItem(ItemCompra $item): Compra
+    {
+        return DB::transaction(function () use ($item) {
+            $compra = $item->compra;
+            abort_if($compra->status === 'cancelada', 422, 'Esta compra foi cancelada e não pode ser editada.');
+
+            $confirmada = $compra->status === 'confirmada';
+            if ($confirmada) {
+                $this->garantirContaPagarEmAberto($compra);
+            }
+
+            if ($confirmada && $item->produto_id) {
+                if ($item->produto_variacao_id) {
+                    ProdutoVariacao::lockForUpdate()->find($item->produto_variacao_id)?->decrement('estoque_atual', $item->quantidade);
+                }
+                Produto::lockForUpdate()->find($item->produto_id)?->decrement('estoque_atual', $item->quantidade);
+            }
+
+            $item->delete();
+
+            $this->atualizarTotais($compra, (float) $compra->itens()->sum('valor_total'));
+
+            if ($confirmada) {
+                $this->sincronizarContaPagar($compra->fresh());
+            }
+
+            return $compra->fresh('itens.produto');
+        });
     }
 
     /** Corrige quantidade/valor de um item lançado errado - só enquanto a compra está pendente. */
@@ -219,31 +345,70 @@ class CompraService
         });
     }
 
+    /**
+     * Vincula (ou troca) o produto de um item - inclusive de um item que já
+     * estava vinculado a outro produto. Numa compra confirmada: se o item
+     * nunca teve produto (primeira vinculação - caso de item de XML sem
+     * correspondência automática), soma a quantidade no produto agora
+     * vinculado, já que esse estoque nunca tinha sido lançado; se já tinha
+     * um produto (troca), estorna do antigo e soma no novo. Em ambos os
+     * casos atualiza o custo do produto com o valor unitário do item, e é
+     * bloqueado se o contas a pagar vinculado já foi pago.
+     */
     public function vincularItem(ItemCompra $item, ?int $produtoId, ?array $dadosNovoProduto): ItemCompra
     {
-        if ($produtoId) {
-            $produto = Produto::where('empresa_id', $item->empresa_id)->findOrFail($produtoId);
-        } elseif ($dadosNovoProduto) {
-            $produto = Produto::create([
-                'empresa_id' => $item->empresa_id,
-                'fornecedor_id' => $item->compra->fornecedor_id,
-                'nome' => $dadosNovoProduto['nome'] ?? $item->descricao_xml,
-                'tipo' => 'fisico',
-                'codigo_barras' => $dadosNovoProduto['codigo_barras'] ?? null,
-                'unidade' => $dadosNovoProduto['unidade'] ?? 'UN',
-                'ncm' => $item->ncm,
-                'preco_custo' => $item->valor_unitario,
-                'preco_venda' => $dadosNovoProduto['preco_venda'] ?? $item->valor_unitario,
-                'estoque_atual' => 0,
-                'ativo' => true,
-            ]);
-        } else {
-            throw ValidationException::withMessages(['produto' => 'Informe um produto existente ou os dados para cadastrar um novo.']);
-        }
+        return DB::transaction(function () use ($item, $produtoId, $dadosNovoProduto) {
+            $compra = $item->compra;
+            abort_if($compra->status === 'cancelada', 422, 'Esta compra foi cancelada e não pode ser editada.');
 
-        $item->update(['produto_id' => $produto->id]);
+            $confirmada = $compra->status === 'confirmada';
+            if ($confirmada) {
+                $this->garantirContaPagarEmAberto($compra);
+            }
 
-        return $item->fresh('produto');
+            if ($produtoId) {
+                $produto = Produto::where('empresa_id', $item->empresa_id)->findOrFail($produtoId);
+            } elseif ($dadosNovoProduto) {
+                $produto = Produto::create([
+                    'empresa_id' => $item->empresa_id,
+                    'fornecedor_id' => $item->compra->fornecedor_id,
+                    'nome' => $dadosNovoProduto['nome'] ?? $item->descricao_xml,
+                    'tipo' => 'fisico',
+                    'codigo_barras' => $dadosNovoProduto['codigo_barras'] ?? null,
+                    'unidade' => $dadosNovoProduto['unidade'] ?? 'UN',
+                    'ncm' => $item->ncm,
+                    'preco_custo' => $item->valor_unitario,
+                    'preco_venda' => $dadosNovoProduto['preco_venda'] ?? $item->valor_unitario,
+                    'estoque_atual' => 0,
+                    'ativo' => true,
+                ]);
+            } else {
+                throw ValidationException::withMessages(['produto' => 'Informe um produto existente ou os dados para cadastrar um novo.']);
+            }
+
+            $produtoAntigoId = $item->produto_id;
+
+            if ($confirmada && $produtoAntigoId !== $produto->id) {
+                if ($produtoAntigoId) {
+                    // Troca de produto: estorna o estoque já lançado no antigo.
+                    if ($item->produto_variacao_id) {
+                        ProdutoVariacao::lockForUpdate()->find($item->produto_variacao_id)?->decrement('estoque_atual', $item->quantidade);
+                    }
+                    Produto::lockForUpdate()->find($produtoAntigoId)?->decrement('estoque_atual', $item->quantidade);
+                }
+
+                // Primeira vinculação ou produto novo: soma a quantidade que ainda não tinha sido lançada.
+                if ($item->produto_variacao_id) {
+                    ProdutoVariacao::lockForUpdate()->find($item->produto_variacao_id)?->increment('estoque_atual', $item->quantidade);
+                }
+                Produto::lockForUpdate()->findOrFail($produto->id)->increment('estoque_atual', $item->quantidade);
+                $produto->update(['preco_custo' => $item->valor_unitario]);
+            }
+
+            $item->update(['produto_id' => $produto->id]);
+
+            return $item->fresh('produto');
+        });
     }
 
     public function confirmar(Compra $compra, int $usuarioId): Compra

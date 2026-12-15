@@ -74,6 +74,21 @@
 
     @if ($resumo === null)
         <p class="vazio">{{ $data ? 'Nenhum caixa foi aberto nesta data.' : 'Nenhum caixa foi aberto ainda.' }}</p>
+        @if ($recebimentosCarteira->isNotEmpty())
+            <h2>Recebimentos de carteira do dia (detalhe)</h2>
+            <table>
+                <thead><tr><th>Espécie usada no recebimento</th><th class="num">Qtd.</th><th class="num">Valor</th></tr></thead>
+                <tbody>
+                    @foreach ($recebimentosCarteira as $r)
+                        <tr>
+                            <td>{{ $r['descricao'] }}</td>
+                            <td class="num">{{ $r['quantidade'] }}</td>
+                            <td class="num">{{ $brl($r['valor']) }}</td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        @endif
     @else
         @php
             $a = $resumo['abertura'];
@@ -100,6 +115,24 @@
                     <tr><td colspan="3" class="vazio">Nenhuma venda no período.</td></tr>
                 @endforelse
                 <tr class="total"><td>Total de vendas</td><td class="num">{{ $resumo['qtd_vendas'] }}</td><td class="num">{{ $brl($resumo['total_vendas']) }}</td></tr>
+            </tbody>
+        </table>
+
+        <h2>Recebimentos de carteira por espécie</h2>
+        <p class="sub" style="margin:0 0 6px;">Contas a receber pagas no dia {{ \Illuminate\Support\Carbon::parse($diaCarteira)->format('d/m/Y') }} - são vendas de outro dia (fiado), não contam no total de vendas acima, mas entram na gaveta quando recebidas em dinheiro.</p>
+        <table>
+            <thead><tr><th>Espécie usada no recebimento</th><th class="num">Qtd.</th><th class="num">Valor</th></tr></thead>
+            <tbody>
+                @forelse ($recebimentosCarteira as $r)
+                    <tr>
+                        <td>{{ $r['descricao'] }}@if($r['dinheiro']) <small>(entra na gaveta)</small>@endif</td>
+                        <td class="num">{{ $r['quantidade'] }}</td>
+                        <td class="num">{{ $brl($r['valor']) }}</td>
+                    </tr>
+                @empty
+                    <tr><td colspan="3" class="vazio">Nenhum recebimento de carteira no período.</td></tr>
+                @endforelse
+                <tr class="total"><td>Total recebido</td><td class="num">{{ $recebimentosCarteira->sum('quantidade') }}</td><td class="num">{{ $brl($recebimentosCarteira->sum('valor')) }}</td></tr>
             </tbody>
         </table>
 
