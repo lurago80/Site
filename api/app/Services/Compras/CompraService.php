@@ -237,25 +237,6 @@ class CompraService
         });
     }
 
-    /** Corrige quantidade/valor de um item lançado errado - só enquanto a compra está pendente. */
-    public function atualizarItem(ItemCompra $item, array $dados): ItemCompra
-    {
-        $compra = $item->compra;
-        abort_if($compra->status !== 'pendente', 422, 'Só é possível editar itens de uma nota pendente.');
-
-        $quantidade = array_key_exists('quantidade', $dados) ? (float) $dados['quantidade'] : (float) $item->quantidade;
-        $valorUnitario = array_key_exists('valor_unitario', $dados) ? (float) $dados['valor_unitario'] : (float) $item->valor_unitario;
-
-        $item->update([
-            'quantidade' => $quantidade,
-            'valor_unitario' => $valorUnitario,
-            'valor_total' => round($quantidade * $valorUnitario, 2),
-        ]);
-
-        $this->atualizarTotais($compra, (float) $compra->itens()->sum('valor_total'));
-
-        return $item->fresh();
-    }
 
     public function importarXml(Empresa $empresa, string $xmlConteudo): Compra
     {
