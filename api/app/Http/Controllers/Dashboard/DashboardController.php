@@ -310,20 +310,36 @@ class DashboardController extends Controller
 
         $empresaAtual = $request->attributes->get('empresaAtual');
 
+        // Snapshot não guarda preço histórico - usa o preço atual do produto
+        // (custo/venda de quando a contagem é consultada, não de quando foi gravada).
         $linhas = InventarioSnapshot::where('empresa_id', $empresaAtual->id)
             ->where('data', $dados['data'])
+            ->with('produto:id,preco_custo,preco_venda')
             ->orderBy('nome')
             ->orderBy('tamanho')
             ->get()
-            ->map(fn (InventarioSnapshot $i) => [
-                'produto' => $i->tamanho ? "{$i->nome} ({$i->tamanho})" : $i->nome,
-                'estoque' => $i->estoque,
-            ]);
+            ->map(function (InventarioSnapshot $i) {
+                $custo = (float) ($i->produto?->preco_custo ?? 0);
+                $venda = (float) ($i->produto?->preco_venda ?? 0);
+
+                return [
+                    'produto' => $i->tamanho ? "{$i->nome} ({$i->tamanho})" : $i->nome,
+                    'estoque' => $i->estoque,
+                    'custo_unitario' => round($custo, 2),
+                    'preco_venda' => round($venda, 2),
+                    'custo_total' => round($custo * $i->estoque, 2),
+                    'venda_total' => round($venda * $i->estoque, 2),
+                ];
+            });
 
         return response()->json([
             'data' => $dados['data'],
             'linhas' => $linhas,
             'gerado' => $linhas->isNotEmpty(),
+            'totais' => [
+                'custo_total' => round((float) $linhas->sum('custo_total'), 2),
+                'venda_total' => round((float) $linhas->sum('venda_total'), 2),
+            ],
         ]);
     }
 
@@ -1805,6 +1821,7 @@ class DashboardController extends Controller
             'data_fim' => ['nullable', 'date'],
             'status' => ['nullable', 'in:em_aberto,atrasado,parcial,pago'],
             'plano_conta_id' => ['nullable', 'integer'],
+            'fornecedor_id' => ['nullable', 'integer'],
         ]);
 
         $empresaAtual = $request->attributes->get('empresaAtual');
@@ -1819,6 +1836,7 @@ class DashboardController extends Controller
             ->when($dados['data_fim'] ?? null, fn ($q, $d) => $q->where('vencimento', '<=', $d))
             ->when($dados['status'] ?? null, fn ($q, $s) => $q->where('status', $s))
             ->when($dados['plano_conta_id'] ?? null, fn ($q, $p) => $q->where('plano_conta_id', $p))
+            ->when($dados['fornecedor_id'] ?? null, fn ($q, $f) => $q->where('fornecedor_id', $f))
             ->with(['fornecedor:id,razao_social', 'atendente:id,nome', 'vendedor:id,nome', 'planoContas:id,nome'])
             ->withSum('movimentos as valor_pago', 'valor')
             ->orderBy('vencimento')

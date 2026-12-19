@@ -11,10 +11,6 @@ use App\Models\PlanoContas;
  * 001.018 (entrada de notas), para compor o balanço/balancete junto das demais
  * despesas (001.015 a 001.017, usadas pelas vendas).
  *
- * A data do lançamento é a do vencimento do contas a pagar gerado (não a
- * emissão/entrada da nota) - pedido do cliente: a despesa precisa cair no mês
- * em que o fornecedor é pago, não no mês da compra.
- *
  * Idempotente: refazer o lançamento de uma compra substitui o anterior.
  * Cancelar a compra apaga o lançamento (ver estornar()).
  */
@@ -30,12 +26,7 @@ class LancamentoCompraService
             return;
         }
 
-        // Lança pela data de vencimento do contas a pagar gerado (não pela
-        // emissão/entrada da nota) - mesmo fallback do CompraService::confirmar
-        // quando a compra não tem vencimento combinado com o fornecedor.
-        $data = $compra->vencimento_conta_pagar?->toDateString()
-            ?? $compra->data_entrada?->toDateString()
-            ?? now()->toDateString();
+        $data = $compra->data_entrada?->toDateString() ?? now()->toDateString();
 
         $plano = PlanoContas::firstOrCreate(
             ['empresa_id' => $compra->empresa_id, 'codigo' => self::CONTA_ENTRADA_NOTAS['codigo']],

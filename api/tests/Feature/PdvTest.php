@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\AgendaVisitacao;
 use App\Models\ConfigFiscal;
 use App\Models\Cupom;
+use App\Models\BandeiraCartao;
 use App\Models\DescontoPdv;
 use App\Models\DocumentoFiscal;
 use App\Models\Empresa;
@@ -416,6 +417,86 @@ class PdvTest extends TestCase
         $response->assertJsonPath('valor_total', '54.00');
         $response->assertJsonPath('canal', 'pdv');
         $this->assertSame(7, $this->produto->fresh()->estoque_atual);
+    }
+
+    public function test_venda_com_bandeira_de_cartao_deduz_a_tarifa_da_maquininha(): void
+    {
+        $cartaoCredito = FormaPagamento::create([
+            'empresa_id' => $this->empresa->id, 'descricao' => 'Cartão de Crédito',
+            'tipo' => 'cartao_credito', 'codigo_tpag' => '03', 'ativo' => true,
+        ]);
+        $bandeira = BandeiraCartao::create([
+            'empresa_id' => $this->empresa->id, 'descricao' => 'Visa',
+            'taxa_credito' => 3.5, 'taxa_debito' => 1.5, 'taxa_pix' => 0.8, 'ativo' => true,
+        ]);
+
+        $response = $this->postJson("/pdv/{$this->empresa->slug}/vendas", [
+            'tipo_doc' => 'nao_fiscal',
+            'atendente_id' => $this->atendentePadrao->id,
+            'pagamentos' => [[
+                'forma_pagamento_id' => $cartaoCredito->id,
+                'bandeira_cartao_id' => $bandeira->id,
+            ]],
+            'itens' => [
+                ['produto_id' => $this->produto->id, 'quantidade' => 1],
+            ],
+        ]);
+
+        $response->assertCreated();
+
+        $venda = Venda::with('pagamentos')->findOrFail($response->json('id'));
+        $pagamento = $venda->pagamentos->first();
+
+        $this->assertSame('18.00', $pagamento->valor);
+        $this->assertSame('0.63', $pagamento->valor_tarifa);
+        $this->assertSame('17.37', $pagamento->valor_liquido);
+        $this->assertSame($bandeira->id, $pagamento->bandeira_cartao_id);
+    }
+
+    public function test_venda_sem_bandeira_nao_deduz_tarifa(): void
+    {
+        $cartaoCredito = FormaPagamento::create([
+            'empresa_id' => $this->empresa->id, 'descricao' => 'Cartão de Crédito',
+            'tipo' => 'cartao_credito', 'codigo_tpag' => '03', 'ativo' => true,
+        ]);
+
+        $response = $this->postJson("/pdv/{$this->empresa->slug}/vendas", [
+            'tipo_doc' => 'nao_fiscal',
+            'atendente_id' => $this->atendentePadrao->id,
+            'pagamentos' => [['forma_pagamento_id' => $cartaoCredito->id]],
+            'itens' => [
+                ['produto_id' => $this->produto->id, 'quantidade' => 1],
+            ],
+        ]);
+
+        $response->assertCreated();
+
+        $pagamento = Venda::with('pagamentos')->findOrFail($response->json('id'))->pagamentos->first();
+        $this->assertNull($pagamento->valor_tarifa);
+        $this->assertNull($pagamento->valor_liquido);
+        $this->assertNull($pagamento->bandeira_cartao_id);
+    }
+
+    public function test_bandeira_de_cartao_nao_pode_ser_usada_em_dinheiro(): void
+    {
+        $bandeira = BandeiraCartao::create([
+            'empresa_id' => $this->empresa->id, 'descricao' => 'Visa',
+            'taxa_credito' => 3.5, 'taxa_debito' => 1.5, 'taxa_pix' => 0.8, 'ativo' => true,
+        ]);
+
+        $response = $this->postJson("/pdv/{$this->empresa->slug}/vendas", [
+            'tipo_doc' => 'nao_fiscal',
+            'atendente_id' => $this->atendentePadrao->id,
+            'pagamentos' => [[
+                'forma_pagamento_id' => $this->formaPagamentoPadrao->id,
+                'bandeira_cartao_id' => $bandeira->id,
+            ]],
+            'itens' => [
+                ['produto_id' => $this->produto->id, 'quantidade' => 1],
+            ],
+        ]);
+
+        $response->assertStatus(422);
     }
 
     public function test_venda_com_estoque_insuficiente_falha(): void
@@ -1218,20 +1299,23 @@ class PdvTest extends TestCase
         $this->assertSame(30.0, $lancado('002.002'));   // 100 - 20 - 50
         $this->assertSame(50.0, $lancado('001.015'));   // desconto concedido
 
-        // Resultado do período: receitas já líquidas; bruto, custo e desconto só como memo.
+        // Resultado do período: receita bruta (venda cheia) - todas as despesas,
+        // inclusive o desconto (001.015); líquido (venda - custo - desconto) e custo só
+        // aparecem como referência (memo/receita_*_liquida), não entram na conta.
         $admin = User::create([
             'name' => 'Admin DRE', 'email' => 'admin-dre@pdv-teste.com', 'password' => bcrypt('senha-teste'),
             'empresa_id' => $this->empresa->id, 'perfil' => 'admin',
         ]);
         $this->actingAs($admin)->getJson("/dashboard/{$this->empresa->slug}/resultado-relatorio")
             ->assertOk()
-            ->assertJsonPath('receita_produtos', 22)
-            ->assertJsonPath('receita_servicos', 30)
-            ->assertJsonPath('total_receitas', 52)
-            ->assertJsonPath('resultado', 52)
-            ->assertJsonPath('memo.faturamento_bruto', 136)
-            ->assertJsonPath('memo.custo_total', 34)
-            ->assertJsonPath('memo.descontos_concedidos', 50);
+            ->assertJsonPath('receita_produtos', 36)
+            ->assertJsonPath('receita_produtos_liquida', 22)
+            ->assertJsonPath('receita_servicos', 100)
+            ->assertJsonPath('receita_servicos_liquida', 30)
+            ->assertJsonPath('total_receitas', 136)
+            ->assertJsonPath('total_despesas', 50) // 001.015 (desconto) = 50
+            ->assertJsonPath('resultado', 86) // 136 - 50
+            ->assertJsonPath('memo.custo_total', 34);
 
         // Cancelar a venda apaga os lançamentos.
         \App\Models\Venda::find($venda->json('id'))->update(['status_pagamento' => 'cancelado', 'cancelada_em' => now()]);
@@ -1300,12 +1384,13 @@ class PdvTest extends TestCase
             ->assertJsonPath('totais.itens', 1)
             ->assertJsonPath('totais.quantidade', 2);
 
-        // Resultado: receita 22 - consumo interno/cortesias 28 = -6
+        // Resultado: receita bruta 36 (só a venda normal tem receita) - consumo
+        // interno/cortesia 28 (14 + 14, custo dos itens dados sem cobrança) = 8.
         $this->getJson("/dashboard/{$this->empresa->slug}/resultado-relatorio")->assertOk()
-            ->assertJsonPath('total_receitas', 22)
+            ->assertJsonPath('total_receitas', 36)
+            ->assertJsonPath('receita_produtos_liquida', 22)
             ->assertJsonPath('total_despesas', 28)
-            ->assertJsonPath('resultado', -6)
-            ->assertJsonPath('memo.faturamento_bruto', 36);
+            ->assertJsonPath('resultado', 8);
     }
 
     public function test_comando_lanca_no_plano_de_contas_as_vendas_antigas(): void
@@ -1521,13 +1606,13 @@ class PdvTest extends TestCase
             ->assertJsonPath('totais.vendas', 1)->assertJsonPath('linhas.0.id', $loja->id);
         $this->getJson("$dash/itens-vendidos-relatorio?canal=site")->assertOk()->assertJsonPath('totais.quantidade', 2);
 
-        // receita: PDV 18 - 7 = 11; loja 36 - 14 = 22
+        // receita bruta (venda cheia): PDV 18, loja 36
         $resultado = $this->getJson("$dash/resultado-relatorio")->assertOk();
-        $resultado->assertJsonPath('total_receitas', 33);
-        $resultado->assertJsonPath('por_canal.pdv', 11);
-        $resultado->assertJsonPath('por_canal.site', 22);
+        $resultado->assertJsonPath('total_receitas', 54);
+        $resultado->assertJsonPath('por_canal.pdv', 18);
+        $resultado->assertJsonPath('por_canal.site', 36);
         $this->getJson("$dash/resultado-relatorio?canal=site")->assertOk()
-            ->assertJsonPath('total_receitas', 22)->assertJsonPath('por_canal.pdv', 0);
+            ->assertJsonPath('total_receitas', 36)->assertJsonPath('por_canal.pdv', 0);
     }
 
     public function test_alerta_vai_tambem_para_o_whatsapp_do_administrador_quando_informado(): void
@@ -1594,6 +1679,12 @@ class PdvTest extends TestCase
             'cortesia' => true, 'motivo_desconto' => 'Brinde', 'pagamentos' => [['forma_pagamento_id' => $this->formaPagamentoPadrao->id]],
         ])->assertCreated();
         $this->assertNull(\App\Models\Venda::find($comForma->json('id'))->forma_pagamento_id);
+
+        // Cortesia com `pagamentos: []` (array vazio, do jeito que a tela sempre manda o
+        // campo): não pode cair na regra de "pelo menos 1 pagamento" só porque o campo existe.
+        $this->postJson("$base/vendas", $corpo + ['cortesia' => true, 'motivo_desconto' => 'Brinde', 'pagamentos' => []])
+            ->assertCreated()
+            ->assertJsonPath('valor_total', '0.00');
 
         // Extrato do caixa mostra a cortesia como "Cortesia" (não como forma não informada).
         $this->postJson("$base/caixa-abrir", ['valor' => 10])->assertCreated();

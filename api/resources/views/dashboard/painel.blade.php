@@ -694,8 +694,9 @@
                         <div><button class="secundario" onclick="carregarInventarioHistorico()">Consultar</button></div>
                     </div>
                     <table>
-                        <thead><tr><th>Produto</th><th>Estoque gravado</th></tr></thead>
+                        <thead><tr><th>Produto</th><th>Estoque gravado</th><th>Custo unit.</th><th>Venda unit.</th><th>Custo total</th><th>Venda total</th></tr></thead>
                         <tbody id="tbody-inventario-historico"></tbody>
+                        <tfoot id="tfoot-inventario-historico"></tfoot>
                     </table>
                     <p class="msg" id="msg-inventario-historico"></p>
                     <div class="linha-form" id="acoes-inventario-historico" style="margin-top:8px; display:none;">
@@ -1763,6 +1764,10 @@
                         <div style="flex:1; min-width:200px">
                             <label>Categoria (plano de contas)</label>
                             <select id="rcp-plano-conta"><option value="">Todas</option></select>
+                        </div>
+                        <div style="flex:1; min-width:200px">
+                            <label>Fornecedor</label>
+                            <select id="rcp-fornecedor"><option value="">Todos</option></select>
                         </div>
                         <div><button class="acao" onclick="carregarRelatorioContasPagar()">Consultar</button></div>
                         <div><button class="secundario" onclick="exportarRelatorioContasPagar()">Exportar CSV</button></div>
@@ -2857,10 +2862,23 @@
 
         // ---- Inventário para contagem de estoque ----
 
-        /** Uma linha por item com estoque proprio (produto sem variacao, ou cada variacao/tamanho). */
+        /** Uma linha por item com estoque proprio (produto sem variacao, ou cada variacao/tamanho), com custo/venda totais. */
         function montarLinhasInventario() {
             const incluirInativos = document.getElementById('inv-incluir-inativos').checked;
             const linhas = [];
+
+            const linha = (nome, estoque, p) => {
+                const custoUnitario = Number(p.preco_custo ?? 0);
+                const vendaUnitaria = Number(p.preco_venda ?? 0);
+                linhas.push({
+                    produto: nome,
+                    estoque,
+                    custo_unitario: custoUnitario,
+                    preco_venda: vendaUnitaria,
+                    custo_total: custoUnitario * estoque,
+                    venda_total: vendaUnitaria * estoque,
+                });
+            };
 
             produtosCache
                 .filter(p => (incluirInativos || p.ativo) && !p.eh_kit)
@@ -2872,15 +2890,22 @@
                                 // Variação vinculada (ex.: sabor que usa o estoque de um produto genérico): mostra o estoque de quem realmente controla.
                                 const estoque = v.produto_vinculado ? v.produto_vinculado.estoque_atual : v.estoque_atual;
                                 if (estoque === null || estoque === undefined) return;
-                                linhas.push({ produto: `${p.nome} (${v.tamanho})`, estoque });
+                                linha(`${p.nome} (${v.tamanho})`, estoque, p);
                             });
                         return;
                     }
                     if (p.estoque_atual === null || p.estoque_atual === undefined) return;
-                    linhas.push({ produto: p.nome, estoque: p.estoque_atual });
+                    linha(p.nome, p.estoque_atual, p);
                 });
 
             return linhas.sort((a, b) => a.produto.localeCompare(b.produto, 'pt-BR'));
+        }
+
+        function totaisInventario(linhas) {
+            return {
+                custo_total: linhas.reduce((s, l) => s + l.custo_total, 0),
+                venda_total: linhas.reduce((s, l) => s + l.venda_total, 0),
+            };
         }
 
         function dataHoraAgora() {
@@ -2890,13 +2915,16 @@
         function imprimirInventarioA4() {
             const linhas = montarLinhasInventario();
             if (!linhas.length) { alert('Nenhum produto com estoque controlado para inventariar.'); return; }
+            const t = totaisInventario(linhas);
+            const brl = v => `R$ ${Number(v).toFixed(2).replace('.', ',')}`;
             const corpo = `
                 <h2>Gerado em ${dataHoraAgora()}</h2>
                 <table>
-                    <thead><tr><th>Produto</th><th class="n">Estoque no sistema</th><th class="n">Contagem física</th></tr></thead>
+                    <thead><tr><th>Produto</th><th class="n">Estoque no sistema</th><th class="n">Contagem física</th><th class="n">Custo unit.</th><th class="n">Venda unit.</th><th class="n">Custo total</th><th class="n">Venda total</th></tr></thead>
                     <tbody>${linhas.map(l => `
-                        <tr><td>${esc(l.produto)}</td><td class="n">${l.estoque}</td><td class="n">&nbsp;</td></tr>
+                        <tr><td>${esc(l.produto)}</td><td class="n">${l.estoque}</td><td class="n">&nbsp;</td><td class="n">${brl(l.custo_unitario)}</td><td class="n">${brl(l.preco_venda)}</td><td class="n">${brl(l.custo_total)}</td><td class="n">${brl(l.venda_total)}</td></tr>
                     `).join('')}</tbody>
+                    <tfoot><tr style="font-weight:700;"><td colspan="5">Total</td><td class="n">${brl(t.custo_total)}</td><td class="n">${brl(t.venda_total)}</td></tr></tfoot>
                 </table>`;
             abrirJanelaImpressao('Inventário de Estoque', corpo, false);
         }
@@ -2904,13 +2932,16 @@
         function imprimirInventarioCupom() {
             const linhas = montarLinhasInventario();
             if (!linhas.length) { alert('Nenhum produto com estoque controlado para inventariar.'); return; }
+            const t = totaisInventario(linhas);
+            const brl = v => `R$ ${Number(v).toFixed(2).replace('.', ',')}`;
             const corpo = `
                 <h2>${dataHoraAgora()}</h2>
                 <div class="sep"></div>
                 ${linhas.map(l => `
-                    <table><tr><td>${esc(l.produto)}</td></tr><tr><td>Sistema: ${l.estoque} &nbsp;|&nbsp; Contagem: ____</td></tr></table>
+                    <table><tr><td>${esc(l.produto)}</td></tr><tr><td>Sistema: ${l.estoque} &nbsp;|&nbsp; Contagem: ____</td></tr><tr><td>Custo: ${brl(l.custo_total)} &nbsp;|&nbsp; Venda: ${brl(l.venda_total)}</td></tr></table>
                     <div class="sep"></div>
-                `).join('')}`;
+                `).join('')}
+                <table><tr><td><b>Total custo: ${brl(t.custo_total)}</b></td></tr><tr><td><b>Total venda: ${brl(t.venda_total)}</b></td></tr></table>`;
             abrirJanelaImpressao('Inventário de Estoque', corpo, true);
         }
 
@@ -2921,8 +2952,10 @@
         function exportarInventarioExcel() {
             const linhas = montarLinhasInventario();
             if (!linhas.length) { alert('Nenhum produto com estoque controlado para inventariar.'); return; }
-            const csv = [['Produto', 'Estoque no sistema', 'Contagem física']]
-                .concat(linhas.map(l => [csvTxt(l.produto), csvNum(l.estoque), '']));
+            const t = totaisInventario(linhas);
+            const csv = [['Produto', 'Estoque no sistema', 'Contagem física', 'Custo unitário', 'Venda unitária', 'Custo total', 'Venda total']]
+                .concat(linhas.map(l => [csvTxt(l.produto), csvNum(l.estoque), '', csvNum(l.custo_unitario), csvNum(l.preco_venda), csvNum(l.custo_total), csvNum(l.venda_total)]))
+                .concat([['Total', '', '', '', '', csvNum(t.custo_total), csvNum(t.venda_total)]]);
             baixarCsv(`inventario-estoque_${new Date().toISOString().slice(0, 10)}.csv`, csv);
         }
 
@@ -2948,10 +2981,14 @@
             const resp = await fetch(`${base}/inventario-historico?data=${data}`);
             const resultado = await resp.json();
             inventarioHistoricoAtual = resultado;
+            const brl = v => `R$ ${Number(v).toFixed(2).replace('.', ',')}`;
 
             document.getElementById('tbody-inventario-historico').innerHTML = resultado.linhas.map(l => `
-                <tr><td>${esc(l.produto)}</td><td>${l.estoque}</td></tr>
-            `).join('') || '<tr><td colspan="2">Sem inventário gravado nesta data.</td></tr>';
+                <tr><td>${esc(l.produto)}</td><td>${l.estoque}</td><td>${brl(l.custo_unitario)}</td><td>${brl(l.preco_venda)}</td><td>${brl(l.custo_total)}</td><td>${brl(l.venda_total)}</td></tr>
+            `).join('') || '<tr><td colspan="6">Sem inventário gravado nesta data.</td></tr>';
+
+            document.getElementById('tfoot-inventario-historico').innerHTML = resultado.linhas.length ? `
+                <tr style="font-weight:700;"><td colspan="4">Total</td><td>${brl(resultado.totais.custo_total)}</td><td>${brl(resultado.totais.venda_total)}</td></tr>` : '';
 
             msg.className = resultado.gerado ? 'msg ok' : 'msg erro';
             msg.textContent = resultado.gerado ? '' : 'Nenhum inventário encontrado para esta data.';
@@ -2961,11 +2998,13 @@
         function imprimirInventarioHistoricoA4() {
             if (!inventarioHistoricoAtual?.gerado) return;
             const d = inventarioHistoricoAtual;
+            const brl = v => `R$ ${Number(v).toFixed(2).replace('.', ',')}`;
             const corpo = `
                 <h2>Inventário de ${new Date(d.data + 'T00:00:00').toLocaleDateString('pt-BR')}</h2>
                 <table>
-                    <thead><tr><th>Produto</th><th class="n">Estoque gravado</th></tr></thead>
-                    <tbody>${d.linhas.map(l => `<tr><td>${esc(l.produto)}</td><td class="n">${l.estoque}</td></tr>`).join('')}</tbody>
+                    <thead><tr><th>Produto</th><th class="n">Estoque gravado</th><th class="n">Custo unit.</th><th class="n">Venda unit.</th><th class="n">Custo total</th><th class="n">Venda total</th></tr></thead>
+                    <tbody>${d.linhas.map(l => `<tr><td>${esc(l.produto)}</td><td class="n">${l.estoque}</td><td class="n">${brl(l.custo_unitario)}</td><td class="n">${brl(l.preco_venda)}</td><td class="n">${brl(l.custo_total)}</td><td class="n">${brl(l.venda_total)}</td></tr>`).join('')}</tbody>
+                    <tfoot><tr style="font-weight:700;"><td colspan="4">Total</td><td class="n">${brl(d.totais.custo_total)}</td><td class="n">${brl(d.totais.venda_total)}</td></tr></tfoot>
                 </table>`;
             abrirJanelaImpressao('Inventário Histórico', corpo, false);
         }
@@ -2973,17 +3012,22 @@
         function imprimirInventarioHistoricoCupom() {
             if (!inventarioHistoricoAtual?.gerado) return;
             const d = inventarioHistoricoAtual;
+            const brl = v => `R$ ${Number(v).toFixed(2).replace('.', ',')}`;
             const corpo = `
                 <h2>${new Date(d.data + 'T00:00:00').toLocaleDateString('pt-BR')}</h2>
                 <div class="sep"></div>
-                ${d.linhas.map(l => `<table><tr><td>${esc(l.produto)}</td><td style="text-align:right;">${l.estoque}</td></tr></table>`).join('')}`;
+                ${d.linhas.map(l => `<table><tr><td>${esc(l.produto)}</td><td style="text-align:right;">${l.estoque}</td></tr><tr><td>Custo: ${brl(l.custo_total)} &nbsp;|&nbsp; Venda: ${brl(l.venda_total)}</td></tr></table>`).join('')}
+                <div class="sep"></div>
+                <table><tr><td><b>Total custo: ${brl(d.totais.custo_total)}</b></td></tr><tr><td><b>Total venda: ${brl(d.totais.venda_total)}</b></td></tr></table>`;
             abrirJanelaImpressao('Inventário Histórico', corpo, true);
         }
 
         function exportarInventarioHistoricoExcel() {
             if (!inventarioHistoricoAtual?.gerado) return;
             const d = inventarioHistoricoAtual;
-            const csv = [['Produto', 'Estoque gravado']].concat(d.linhas.map(l => [csvTxt(l.produto), csvNum(l.estoque)]));
+            const csv = [['Produto', 'Estoque gravado', 'Custo unitário', 'Venda unitária', 'Custo total', 'Venda total']]
+                .concat(d.linhas.map(l => [csvTxt(l.produto), csvNum(l.estoque), csvNum(l.custo_unitario), csvNum(l.preco_venda), csvNum(l.custo_total), csvNum(l.venda_total)]))
+                .concat([['Total', '', '', '', csvNum(d.totais.custo_total), csvNum(d.totais.venda_total)]]);
             baixarCsv(`inventario-historico_${d.data}.csv`, csv);
         }
 
@@ -3886,15 +3930,25 @@
                 selPlano.dataset.preenchido = '1';
             }
 
+            const selFornecedor = document.getElementById('rcp-fornecedor');
+            if (!selFornecedor.dataset.preenchido) {
+                const fornecedores = await fetch(`${base}/fornecedores`).then(r => r.json());
+                selFornecedor.innerHTML = '<option value="">Todos</option>' +
+                    fornecedores.map(f => `<option value="${f.id}">${esc(f.nome_fantasia || f.razao_social)}</option>`).join('');
+                selFornecedor.dataset.preenchido = '1';
+            }
+
             const params = new URLSearchParams();
             const inicio = document.getElementById('rcp-inicio').value;
             const fim = document.getElementById('rcp-fim').value;
             const status = document.getElementById('rcp-status').value;
             const planoContaId = selPlano.value;
+            const fornecedorId = selFornecedor.value;
             if (inicio) params.set('data_inicio', inicio);
             if (fim) params.set('data_fim', fim);
             if (status) params.set('status', status);
             if (planoContaId) params.set('plano_conta_id', planoContaId);
+            if (fornecedorId) params.set('fornecedor_id', fornecedorId);
 
             const msg = document.getElementById('msg-relatorio-contas-pagar');
             const resp = await fetch(`${base}/contas-pagar-relatorio?${params}`);
